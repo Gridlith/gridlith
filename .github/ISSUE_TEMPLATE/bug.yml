@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Bug report
+description: Report a reproducible problem with Gridlith.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form creates a public issue. Use fictional workspaces, tasks and people.
+        For security concerns, follow the [private reporting instructions](https://github.com/Gridlith/gridlith/blob/main/SECURITY.md).
+  - type: input
+    id: build
+    attributes:
+      label: Affected build
+      description: Give the commit or package version and the component you tested.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the smallest synthetic task or session that reproduces the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: Describe what you expected and what Gridlith showed. Include sanitized diagnostics if needed.
+    validations:
+      required: true
+  - type: checkboxes
+    id: disclosure
+    attributes:
+      label: Public information
+      options:
+        - label: I removed credentials, private URLs, device identifiers and confidential work data.
+          required: true

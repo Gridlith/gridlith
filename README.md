@@ -24,4 +24,4 @@ Use the Node version in `.nvmrc` and pnpm 11.28.9. Run `pnpm install --frozen-lo
 - [The Push 2 client](packages/push2/README.md) can join the bridge from a second terminal. Use `node packages/push2/cli.mjs <bridge-url>` to start the simulator and enter the one-use code shown by the host. The optional macOS MIDI mode requires an explicitly selected device.
 - [The core](packages/core/README.md) defines the execution model and matrix projection. [The provider SDK](packages/provider-sdk/README.md) defines read-only integration contracts.
 
-The workspace is in private development. See [the implementation map](docs/implementation-map.md) for the development sequence.
+See the [implementation map](docs/implementation-map.md) for the development sequence. To report a bug or propose a change, open an issue with a synthetic example. Read the [contribution guide](CONTRIBUTING.md) before opening a pull request.

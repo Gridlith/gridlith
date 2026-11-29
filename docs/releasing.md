@@ -1,6 +1,6 @@
 # Release preparation
 
-The workspace is private during bootstrap. A draft pull request and a successful build do not publish a package.
+Package publication requires separate owner approval. Build and acceptance jobs produce local artifacts for verification.
 
 1. Record the candidate commit, package versions, compatibility changes, changelog entries and dependency notices. Use a new version for a changed contract.
 2. From a fresh clone, install the frozen lockfile and run lint, types, tests, build, dependency-license review and the standalone packed-consumer checks. Inspect an npm dry pack from each package directory. Save the actual CI results and any live verification separately.
