@@ -29,6 +29,8 @@ export interface ScopeState {
   readonly reconcileAfter: number;
   readonly snapshotSequence: number | null;
   readonly seenEvents: ReadonlyMap<string, number>;
+  /** Target, operation and effective revision of the latest event. Older states omit this field. */
+  readonly headEventIdentity?: string | null;
   readonly lifecycleChanges: readonly LifecycleChange[];
 }
 export type ExecutionState = ReadonlyMap<string, ScopeState>;
@@ -48,6 +50,7 @@ function emptyScope(): ScopeState {
     reconcileAfter: 0,
     snapshotSequence: null,
     seenEvents: new Map(),
+    headEventIdentity: null,
     lifecycleChanges: [],
   };
 }
@@ -110,7 +113,12 @@ function applySnapshot(current: ScopeState, snapshot: Snapshot): ScopeState {
         minimumSequence: snapshot.sequence + 1,
         reconcileAfter: Math.max(current.reconcileAfter, snapshot.observedAt),
       };
-    if (!current.resync && snapshot.observedAt === current.lastConfirmedAt) return current;
+    if (
+      !current.resync &&
+      snapshot.sequence === current.snapshotSequence &&
+      snapshot.observedAt === current.lastConfirmedAt
+    )
+      return current;
   }
   const entities = new Map<string, Entity>();
   const changes: LifecycleChange[] = [];
@@ -134,6 +142,7 @@ function applySnapshot(current: ScopeState, snapshot: Snapshot): ScopeState {
     reconcileAfter: snapshot.observedAt,
     cursor: snapshot.cursor ?? null,
     seenEvents: new Map(),
+    headEventIdentity: null,
     lifecycleChanges: [...current.lifecycleChanges, ...changes],
   };
 }
@@ -157,9 +166,16 @@ function applyEvent(current: ScopeState, event: ProviderEvent): ScopeState {
       : event.kind === 'upsert'
         ? event.payload
         : undefined;
+  const identity = JSON.stringify([
+    event.entityType,
+    event.entityId,
+    event.kind,
+    event.revision ?? entity?.revision,
+  ]);
   if (seen !== undefined && seen === sequence) {
     // Superseded events are already covered. At the head a conflicting duplicate needs reconciliation.
-    if (sequence !== current.sequence || canonical(current.entities.get(key)) === canonical(entity))
+    if (sequence !== current.sequence) return current;
+    if (identity === current.headEventIdentity && canonical(current.entities.get(key)) === canonical(entity))
       return current;
     return requireSnapshot(current, event);
   }
@@ -188,6 +204,7 @@ function applyEvent(current: ScopeState, event: ProviderEvent): ScopeState {
     reconcileAfter: Math.max(current.reconcileAfter, event.receivedAt),
     cursor: event.cursor ?? current.cursor,
     seenEvents: new Map(current.seenEvents).set(event.eventId, sequence),
+    headEventIdentity: identity,
     lifecycleChanges,
   };
 }

@@ -250,3 +250,49 @@ test('an old queued event does not refresh a scope, and revision follows the act
   const next = reduce(stale, event(12, task, { receivedAt: 1001 }));
   assert.equal(getEntities(next, scope).find((item) => item.type === 'task').revision, undefined);
 });
+
+test('a head event ID identifies its original target, change and revision', () => {
+  const upsert = event(11, task, { revision: 'r1', cursor: 'next' });
+  const otherTask = { ...task, id: 'other', revision: 'r1' };
+  const base = reduce(initialState(), snap({ entities: [...items, otherTask] }));
+  const state = reduce(base, upsert);
+  assert.strictEqual(reduce(state, { ...upsert, receivedAt: 200, cursor: 'again' }), state);
+  const { payload, ...envelope } = upsert;
+  const deletion = { ...envelope, kind: 'delete' };
+  const removed = reduce(start(), deletion);
+  assert.strictEqual(reduce(removed, { ...deletion, receivedAt: 200 }), removed);
+  for (const [before, replay] of [
+    [state, event(11, org)],
+    [state, event(11, otherTask)],
+    [state, { ...deletion, entityId: 'absent' }],
+    [state, { ...upsert, payload: { ...task, title: 'Changed' } }],
+    [removed, { ...deletion, entityId: 'absent' }],
+    [removed, { ...deletion, revision: 'r2' }],
+    [removed, event(11, org)],
+  ]) {
+    const after = reduce(before, replay);
+    assert.equal(getFreshness(after, scope, 120, 100), 'resync-required');
+    const prior = before.get(scopeKey(scope));
+    const next = after.get(scopeKey(scope));
+    assert.strictEqual(next.entities, prior.entities);
+    assert.equal(next.cursor, prior.cursor);
+    assert.equal(next.sequence, prior.sequence);
+  }
+});
+
+test('legacy state reconciles an unverified head replay and resumes from a covering snapshot', () => {
+  const first = event(11, task, { receivedAt: 100 });
+  const state = reduce(start(), first);
+  const { headEventIdentity, ...legacyScope } = state.get(scopeKey(scope));
+  const legacy = new Map([[scopeKey(scope), legacyScope]]);
+  const pending = reduce(legacy, first);
+  assert.equal(getFreshness(pending, scope, 100, 100), 'resync-required');
+  for (const before of [state, pending]) {
+    const covered = reduce(before, snap({ sequence: 11 }));
+    assert.equal(getFreshness(covered, scope, 100, 100), 'fresh');
+    assert.strictEqual(reduce(covered, event(11, org)), covered);
+    const next = event(12, task);
+    const advanced = reduce(covered, next);
+    assert.strictEqual(reduce(advanced, next), advanced);
+  }
+});
