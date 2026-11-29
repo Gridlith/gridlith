@@ -51,7 +51,7 @@ export async function startPaperclipView(config, { port = 0, now = Date.now } = 
       const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '');
       const credential = match?.[1];
       if (req.url === '/session/pair') {
-        if (!credential || !codes.delete(credential) || sessions.size >= 16)
+        if (!credential || sessions.size >= 16 || !codes.has(credential))
           return reply(res, 401, { error: 'pairing-required' });
         const token = secret();
         sessions.set(token, {
@@ -60,6 +60,7 @@ export async function startPaperclipView(config, { port = 0, now = Date.now } = 
           provider: createPaperclipProvider(config),
           busy: false,
         });
+        codes.delete(credential);
         return reply(res, 200, { token });
       }
       const session = sessions.get(credential);
