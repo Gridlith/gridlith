@@ -17,6 +17,8 @@ importers:
 
   packages/core: {}
 
+  packages/reference-ui: {}
+
 packages:
 
   '@biomejs/biome@2.6.3':
