@@ -1,5 +1,7 @@
 # Contributing to Gridlith
 
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in project spaces. Use the [issue forms](https://github.com/Gridlith/gridlith/issues/new/choose) for bugs, proposals and questions. Send vulnerabilities through the [private reporting channels](SECURITY.md#report-a-vulnerability).
+
 ## Prepare a change
 
 Start from a recorded commit and keep each pull request focused on one reviewable change. State its actual base, especially when it depends on another pull request. Explain a change to a public contract, provide versioned fixtures and describe how existing consumers can migrate. Include package changelog and version changes when the published interface changes.
@@ -18,4 +20,4 @@ Write commit messages and pull request descriptions without AI attribution. This
 
 Run the checks that exercise the change, including a frozen install, formatting and lint, type checks, tests and build where applicable. For a package change, inspect `npm pack --dry-run --json` from the package directory and check the installed artifact in a fresh consumer. Record the exact commands, results and any skipped checks with their reasons. Identify simulator and fixture evidence separately from observations on a real service or device.
 
-Open a draft pull request for review. Link the CI run for the proposed head commit, record review evidence and address outstanding failures. During private bootstrap the owner makes the merge decision. A release, a visibility change and a production deployment each require separate approval.
+Open a draft pull request for review. Link the CI run for the proposed head commit, record review evidence and address outstanding failures. Mark the pull request ready when the required checks and Bugbot pass. A repository administrator handles the merge. A release, a visibility change and a production deployment each require separate approval.

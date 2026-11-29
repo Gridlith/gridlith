@@ -1,6 +1,6 @@
 # Working on Gridlith
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before making a change. The repository owner reviews and merges bootstrap changes. Open a draft pull request with its actual base branch and base commit. Leave publication, repository visibility changes and production deployment to the owner’s separate approval.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before making a change. Follow the repository’s pull request and review requirements for changes to the default branch. Open a draft pull request with its actual base branch and base commit. Leave publication, repository visibility changes and production deployment to the owner’s separate approval.
 
 Use a dedicated worktree and branch per task. Record the starting commit, paths you own and prerequisites. Check the working tree before editing and preserve existing changes. Coordinate edits to shared contracts with the integration lead. Review the combined diff and rerun the affected checks after integration.
 

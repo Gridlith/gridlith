@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Question or other feedback
+description: Ask about Gridlith or share feedback.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form creates a public issue. Use fictional workspaces, tasks and people.
+        For security concerns, follow the [private reporting instructions](https://github.com/Gridlith/gridlith/blob/main/SECURITY.md).
+  - type: textarea
+    id: details
+    attributes:
+      label: Question or feedback
+      description: Include enough context for someone else to understand your question.
+    validations:
+      required: true
+  - type: checkboxes
+    id: disclosure
+    attributes:
+      label: Public information
+      options:
+        - label: I removed credentials, private URLs, device identifiers and confidential work data.
+          required: true
