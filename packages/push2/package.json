@@ -1,0 +1,23 @@
+{
+  "name": "@gridlith/push2",
+  "version": "0.0.0",
+  "description": "Read-only terminal and Push 2 pad clients for the local Gridlith bridge.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "gridlith-push2": "./cli.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "coremidi.c",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "prepack": "node ../../scripts/package-notices.mjs"
+  }
+}
