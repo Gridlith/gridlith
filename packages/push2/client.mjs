@@ -137,6 +137,7 @@ export function connectSurface({ address, code, onFrame, onEnd = () => {}, pollM
       sendView();
     },
     press(note) {
+      if (!authenticated) return;
       if (Date.now() - lastReply > Math.max(6000, pollMs * 4)) {
         suspend();
         return;

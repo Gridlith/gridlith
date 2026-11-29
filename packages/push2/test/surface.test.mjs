@@ -89,8 +89,8 @@ test('pair, select, bank and resume a real bridge without changing provider stat
   });
   await replica.sync();
   const bridge = await startBridge({ replica, project: createSessionProjector(() => 100) });
-  let view = null,
-    ends = 0;
+  let view;
+  let ends = 0;
   const client = connectSurface({
     address: bridge.url,
     code: bridge.issuePairingCode(),
@@ -113,7 +113,11 @@ test('pair, select, bank and resume a real bridge without changing provider stat
     }
     assert.fail('Timed out waiting for client state');
   }
+  // Enter and pad presses before the first reply must leave the pending pairing alone.
+  client.press(noteFor(0, 0));
+  assert.equal(view, undefined);
   await until(() => view?.cells.length === 64);
+  assert.equal(view.selectedId, null);
   const browser = projectMatrix(reduce(initialState(), seed), scope, { nowMs: 100, ttlMs: 100 });
   for (const cell of view.cells)
     assert.equal(selectAt(getViewport(browser), cell.column, cell.row).taskId, cell.taskId);
