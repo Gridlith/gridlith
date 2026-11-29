@@ -36,6 +36,22 @@ importers:
 
   packages/core: {}
 
+  packages/paperclip:
+    dependencies:
+      '@gridlith/core':
+        specifier: workspace:*
+        version: link:../core
+      '@gridlith/provider-sdk':
+        specifier: workspace:*
+        version: link:../provider-sdk
+    devDependencies:
+      '@gridlith/bridge':
+        specifier: workspace:*
+        version: link:../bridge
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
   packages/provider-sdk:
     dependencies:
       '@gridlith/core':
