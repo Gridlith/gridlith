@@ -60,7 +60,11 @@ importers:
 
   packages/push2: {}
 
-  packages/reference-ui: {}
+  packages/reference-ui:
+    dependencies:
+      '@gridlith/paperclip':
+        specifier: workspace:*
+        version: link:../paperclip
 
 packages:
 

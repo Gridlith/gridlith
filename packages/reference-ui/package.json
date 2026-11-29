@@ -5,6 +5,10 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "demo": "node serve.mjs"
+    "demo": "node serve.mjs",
+    "paperclip": "node paperclip-serve.mjs"
+  },
+  "dependencies": {
+    "@gridlith/paperclip": "workspace:*"
   }
 }
