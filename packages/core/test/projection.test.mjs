@@ -158,3 +158,27 @@ test('a project-only request remains inspectable without occupying a task slot',
   );
   assert.deepEqual(folded.columns[0].projects[0].projectAttention, [request]);
 });
+
+test('an empty project with an open project request remains visible without a selectable pad', () => {
+  const request = {
+    type: 'attention',
+    id: 'empty-project-request',
+    projectId: first.projectId,
+    reason: 'human',
+    blocking: true,
+    resolved: false,
+  };
+  const entities = seed.entities.filter((item) => !['attention', 'task'].includes(item.type));
+  const from = (request) => reduce(initialState(), { ...seed, entities: [...entities, request] });
+  const filter = { ...options, attentionOnly: true };
+  const filtered = projectMatrix(from(request), scope, filter);
+  assert.equal(filtered.columns.length, 1);
+  const [summary] = filtered.columns[0].projects;
+  assert.equal(summary.taskCount, 0);
+  assert.equal(summary.attentionCount, 1);
+  assert.deepEqual(summary.projectAttention, [request]);
+  assert.deepEqual(filtered.columns[0].cells, []);
+  assert.equal(selectAt(getViewport(filtered), 0, 0), null);
+  const resolved = projectMatrix(from({ ...request, resolved: true }), scope, filter, filtered.slots);
+  assert.equal(resolved.columns.length, 0);
+});
