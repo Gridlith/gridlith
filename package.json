@@ -9,13 +9,14 @@
   },
   "scripts": {
     "lint": "biome check .",
-    "typecheck": "pnpm -r --if-present run typecheck",
+    "typecheck": "pnpm run build && pnpm -r --if-present run typecheck",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm run build && node --test \"packages/*/test/*.test.mjs\"",
     "acceptance": "node scripts/acceptance/run.mjs",
     "check-licenses": "node scripts/check-licenses.mjs",
     "hygiene": "node scripts/hygiene.mjs",
-    "demo": "pnpm run build && pnpm --filter @gridlith/reference-ui run demo"
+    "demo": "pnpm run build && pnpm --filter @gridlith/reference-ui run demo",
+    "bridge:demo": "pnpm run build && node packages/bridge/dist/demo.js"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
