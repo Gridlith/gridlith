@@ -21,7 +21,11 @@ static void check(MidiInput *input, const uint8_t *bytes, size_t size, const Exp
 }
 
 int main(void) {
-    assert(midi_observe_mode(MIDI_AWAIT_USER, 1) == MIDI_OWN_USER);
+    MidiOwnership starting = midi_observe_mode(MIDI_AWAIT_USER, 0);
+    assert(starting == MIDI_AWAIT_USER);
+    starting = midi_observe_mode(starting, 2);
+    assert(starting == MIDI_AWAIT_USER);
+    assert(midi_observe_mode(starting, 1) == MIDI_OWN_USER);
     assert(midi_observe_mode(MIDI_OWN_USER, 0) == MIDI_LOST);
     assert(midi_observe_mode(MIDI_OWN_USER, 2) == MIDI_LOST);
     assert(midi_observe_mode(MIDI_LOST, 1) == MIDI_LOST);

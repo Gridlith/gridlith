@@ -15,7 +15,8 @@ typedef enum {
 // Only a confirmed User session can be handed back. Once ownership is lost, a
 // subsequent mode broadcast cannot rearm this attachment.
 static inline MidiOwnership midi_observe_mode(MidiOwnership state, uint8_t mode) {
-    if (state == MIDI_AWAIT_USER || state == MIDI_OWN_USER) return mode == 1 ? MIDI_OWN_USER : MIDI_LOST;
+    if (state == MIDI_AWAIT_USER) return mode == 1 ? MIDI_OWN_USER : MIDI_AWAIT_USER;
+    if (state == MIDI_OWN_USER) return mode == 1 ? MIDI_OWN_USER : MIDI_LOST;
     if (state == MIDI_RELEASING) {
         if (mode == 0) return MIDI_RETURNED;
         if (mode != 1) return MIDI_LOST;

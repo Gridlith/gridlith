@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <poll.h>
+#include <time.h>
 #include <unistd.h>
 #include "midi-input.h"
 
@@ -56,6 +57,23 @@ static bool same_ports(const char *name, MIDIEndpointRef source, MIDIEndpointRef
         MIDIObjectGetIntegerProperty(dest, kMIDIPropertyOffline, &dest_offline) == noErr && !dest_offline;
 }
 
+// CoreFoundation may return before the requested interval. Measure the actual
+// acknowledgement window independently of how many run-loop calls complete.
+static bool wait_for_mode(const char *name, MIDIEndpointRef source, MIDIEndpointRef dest,
+                          MidiOwnership pending, MidiOwnership confirmed) {
+    const uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) + 2000000000ULL;
+    while (atomic_load(&ownership) == pending && same_ports(name, source, dest)) {
+        uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        if (now >= deadline) break;
+        uint64_t remaining = deadline - now;
+        double interval = (remaining < 100000000ULL ? remaining : 100000000ULL) / 1e9;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, interval, false);
+    }
+    if (atomic_load(&ownership) == confirmed && same_ports(name, source, dest)) return true;
+    atomic_store(&ownership, MIDI_LOST);
+    return false;
+}
+
 static int return_to_live(const char *name, MIDIEndpointRef source, MIDIEndpointRef dest, MIDIPortRef output) {
     for (Byte key = 36; key <= 99; key++) {
         if (atomic_load(&ownership) != MIDI_OWN_USER || !same_ports(name, source, dest)) return 4;
@@ -69,11 +87,7 @@ static int return_to_live(const char *name, MIDIEndpointRef source, MIDIEndpoint
     memcpy(command, user_mode_command, sizeof(command));
     command[sizeof(command) - 2] = 0; // Live mode, addressed to the original User port.
     if (atomic_load(&ownership) != MIDI_RELEASING || send_bytes(output, dest, command, sizeof(command))) return 4;
-    for (int wait = 0; wait < 20 && atomic_load(&ownership) == MIDI_RELEASING; wait++) {
-        if (!same_ports(name, source, dest)) return 4;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
-    }
-    return atomic_load(&ownership) == MIDI_RETURNED ? 0 : 4;
+    return wait_for_mode(name, source, dest, MIDI_RELEASING, MIDI_RETURNED) ? 0 : 4;
 }
 
 int main(int argc, char **argv) {
@@ -86,8 +100,9 @@ int main(int argc, char **argv) {
         || MIDIOutputPortCreate(client, CFSTR("Pads out"), &output)
         || MIDIPortConnectSource(input, source, NULL)
         || send_bytes(output, dest, user_mode_command, sizeof(user_mode_command))) return 3;
-    for (int wait = 0; atomic_load(&ownership) == MIDI_AWAIT_USER && wait < 20; wait++) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    if (!wait_for_mode(argv[1], source, dest, MIDI_AWAIT_USER, MIDI_OWN_USER)) {
+        MIDIClientDispose(client);
+        return 4;
     }
     int result = 4;
     char line[48];

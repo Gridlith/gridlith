@@ -4,12 +4,15 @@
 #include <CoreMIDI/CoreMIDI.h>
 #include <assert.h>
 #include <string.h>
+#include <time.h>
 
 enum { SOURCE = 7, DEST = 8, PORT = 9 };
 static MIDIEndpointRef present_source = SOURCE, present_dest = DEST;
 static unsigned pads_sent, commands_sent, waits;
 static int reply_mode, fail_after, takeover_after;
 static bool offline;
+static uint64_t elapsed_ns;
+static int user_ack_at_wait;
 
 static OSStatus mock_name(MIDIObjectRef item, CFStringRef property, CFStringRef *out) {
     (void)item;
@@ -33,6 +36,7 @@ static SInt32 mock_wait(CFRunLoopMode mode, CFTimeInterval seconds, Boolean retu
 #define MIDIObjectGetIntegerProperty mock_online
 #define MIDISend mock_send
 #define CFRunLoopRunInMode mock_wait
+#define clock_gettime_nsec_np(clock) (assert((clock) == CLOCK_MONOTONIC_RAW), elapsed_ns)
 #define main coremidi_main
 #include "../coremidi.c"
 #undef main
@@ -61,9 +65,13 @@ static OSStatus mock_send(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPack
 }
 
 static SInt32 mock_wait(CFRunLoopMode mode, CFTimeInterval seconds, Boolean return_early) {
-    (void)mode; (void)seconds; (void)return_early;
+    (void)mode; (void)return_early;
+    assert(seconds > 0.0 && seconds <= 0.1);
+    // Simulate a source waking the run loop every 25 ms.
+    elapsed_ns += 25000000;
     ++waits;
-    if (reply_mode >= 0) device_mode(reply_mode);
+    if ((int)waits == user_ack_at_wait) device_mode(1);
+    else if (reply_mode >= 0) device_mode(reply_mode);
     return 0;
 }
 
@@ -75,16 +83,29 @@ static void reset(void) {
     atomic_store(&ownership, MIDI_OWN_USER);
     present_source = SOURCE; present_dest = DEST; offline = false;
     pads_sent = commands_sent = waits = 0;
+    elapsed_ns = 0; user_ack_at_wait = -1;
     reply_mode = 0; fail_after = takeover_after = -1;
 }
 
 int main(void) {
+    for (int pre_ack = 0; pre_ack <= 2; pre_ack += 2) {
+        reset(); atomic_store(&ownership, MIDI_AWAIT_USER);
+        reply_mode = pre_ack;
+        user_ack_at_wait = 30; // After 20 early wakeups, but inside the two-second window.
+        assert(wait_for_mode("Ableton Push 2 User Port", SOURCE, DEST, MIDI_AWAIT_USER, MIDI_OWN_USER));
+        assert(waits == 30 && pads_sent == 0 && commands_sent == 0);
+    }
+    reset(); atomic_store(&ownership, MIDI_AWAIT_USER); reply_mode = 2;
+    assert(!wait_for_mode("Ableton Push 2 User Port", SOURCE, DEST, MIDI_AWAIT_USER, MIDI_OWN_USER));
+    assert(elapsed_ns == 2000000000ULL && atomic_load(&ownership) == MIDI_LOST);
+    device_mode(1);
+    assert(atomic_load(&ownership) == MIDI_LOST && pads_sent == 0 && commands_sent == 0);
     reset();
     assert(release() == 0 && commands_sent == 1 && waits == 1);
     reset(); reply_mode = 2;
     assert(release() != 0 && waits == 1);
     reset(); reply_mode = -1;
-    assert(release() != 0 && waits == 20);
+    assert(release() != 0 && elapsed_ns == 2000000000ULL);
 
     reset(); present_source++;
     assert(release() != 0 && pads_sent == 0 && commands_sent == 0);
