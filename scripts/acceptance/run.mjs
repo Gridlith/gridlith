@@ -8,7 +8,18 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const core = join(root, 'packages/core');
-const required = ['LICENSE', 'NOTICE', 'README.md', 'dist/index.d.ts', 'dist/index.js', 'package.json'];
+const required = [
+  'LICENSE',
+  'NOTICE',
+  'README.md',
+  'dist/domain.d.ts',
+  'dist/domain.js',
+  'dist/index.d.ts',
+  'dist/index.js',
+  'dist/reducer.d.ts',
+  'dist/reducer.js',
+  'package.json',
+];
 const staging = mkdtempSync(join(tmpdir(), 'gridlith-pack-'));
 
 try {
@@ -60,14 +71,21 @@ try {
     assert.equal(Object.keys(manifest[field] ?? {}).length, 0, `unexpected core ${field}`);
   }
   const assertion = `import assert from 'node:assert/strict';
-import { SCHEMA_VERSION } from '@gridlith/core';
+import { SCHEMA_VERSION, getEntities, getFreshness, initialState, reduce } from '@gridlith/core';
 assert.equal(SCHEMA_VERSION, 1);
+const scope = {workspaceId:'demo', providerInstanceId:'fixture'};
+const snapshot = {type:'snapshot',schemaVersion:1,scope,complete:true,sequence:0,observedAt:1,entities:[]};
+const task = {type:'task',id:'clip',projectId:'project',title:'Sample',status:'running'};
+const event = {type:'event',schemaVersion:1,scope,eventId:'first',entityId:task.id,entityType:'task',sequence:1,occurredAt:2,receivedAt:2,kind:'upsert',payload:task};
+const state = [snapshot,event,event].reduce(reduce,initialState());
+assert.deepEqual(getEntities(state,scope),[task]);
+assert.equal(getFreshness(state,scope,3,10),'fresh');
 `;
   writeFileSync(join(consumer, 'consume.mjs'), assertion);
   execFileSync(process.execPath, ['consume.mjs'], { cwd: consumer, env, stdio: 'inherit' });
   writeFileSync(
     join(consumer, 'consume.mts'),
-    "import { SCHEMA_VERSION } from '@gridlith/core';\nconst version: 1 = SCHEMA_VERSION;\n",
+    "import { SCHEMA_VERSION, initialState, reduce, type Snapshot, type ExecutionState } from '@gridlith/core';\nconst version: 1 = SCHEMA_VERSION;\nconst replay = (s: Snapshot): ExecutionState => reduce(initialState(), s);\n",
   );
   execFileSync(
     join(root, 'node_modules/.bin/tsc'),
