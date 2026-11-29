@@ -176,6 +176,28 @@ function render() {
       .map((s) => `${s.project.name} · ${s.taskCount} tasks · ${s.attentionCount} requests`)
       .join(' / ');
     th.append(make('small', column.kind === 'group' ? summary : column.workstreamName));
+    for (const project of column.projects) {
+      const requests = project.projectAttention ?? [];
+      if (!requests.length) continue;
+      const detail = make('details');
+      detail.append(
+        make(
+          'summary',
+          `${project.project.name} · ${requests.length} project ${requests.length === 1 ? 'request' : 'requests'}`,
+        ),
+      );
+      const list = make('ul');
+      for (const request of requests) {
+        list.append(
+          make(
+            'li',
+            `${request.reason}${request.blocking ? ' · blocking' : ''} · ${request.ownerId ?? 'Unassigned'}`,
+          ),
+        );
+      }
+      detail.append(list);
+      th.append(detail);
+    }
     head.append(th);
   }
   el('track-head').replaceChildren(head);
