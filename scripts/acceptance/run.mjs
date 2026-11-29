@@ -16,6 +16,8 @@ const required = [
   'dist/domain.js',
   'dist/index.d.ts',
   'dist/index.js',
+  'dist/projection.d.ts',
+  'dist/projection.js',
   'dist/reducer.d.ts',
   'dist/reducer.js',
   'package.json',
@@ -71,7 +73,7 @@ try {
     assert.equal(Object.keys(manifest[field] ?? {}).length, 0, `unexpected core ${field}`);
   }
   const assertion = `import assert from 'node:assert/strict';
-import { SCHEMA_VERSION, getEntities, getFreshness, initialState, reduce } from '@gridlith/core';
+import { SCHEMA_VERSION, getEntities, getFreshness, initialState, reduce, getViewport, projectMatrix, selectAt } from '@gridlith/core';
 assert.equal(SCHEMA_VERSION, 1);
 const scope = {workspaceId:'demo', providerInstanceId:'fixture'};
 const snapshot = {type:'snapshot',schemaVersion:1,scope,complete:true,sequence:0,observedAt:1,entities:[]};
@@ -80,7 +82,12 @@ const event = {type:'event',schemaVersion:1,scope,eventId:'first',entityId:task.
 const state = [snapshot,event,event].reduce(reduce,initialState());
 assert.deepEqual(getEntities(state,scope),[task]);
 assert.equal(getFreshness(state,scope,3,10),'fresh');
+const {snapshot: sessionFixture, scope: studio} = await import('./fixture.mjs');
+const projected = projectMatrix(reduce(initialState(),sessionFixture()),studio,{nowMs:100,ttlMs:20});
+assert.equal(projected.columns.length,10);
+assert.deepEqual(selectAt(getViewport(projected,1,1),1,1),{scope:studio,taskId:'group-1-project-4-task-09'});
 `;
+  writeFileSync(join(consumer, 'fixture.mjs'), readFileSync(join(root, 'packages/reference-ui/fixture.mjs')));
   writeFileSync(join(consumer, 'consume.mjs'), assertion);
   execFileSync(process.execPath, ['consume.mjs'], { cwd: consumer, env, stdio: 'inherit' });
   writeFileSync(
