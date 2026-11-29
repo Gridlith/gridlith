@@ -27,6 +27,7 @@ export interface ProjectSummary {
   readonly project: Project;
   readonly taskCount: number;
   readonly attentionCount: number;
+  readonly projectAttention?: readonly AttentionRequest[];
 }
 export interface MatrixColumn {
   readonly kind: 'project' | 'group';
@@ -105,7 +106,14 @@ export function projectMatrix(
         label: project.name,
         workstreamId: group.id,
         workstreamName: group.name,
-        projects: [{ project, taskCount: clips.size, attentionCount: open.length }],
+        projects: [
+          {
+            project,
+            taskCount: clips.size,
+            attentionCount: open.length,
+            projectAttention: open.filter((request) => request.taskId === undefined),
+          },
+        ],
         cells,
       });
     }

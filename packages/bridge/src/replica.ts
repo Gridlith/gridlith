@@ -78,10 +78,11 @@ export async function createReplica(options: ReplicaOptions) {
   if (!principal.trim() || principal.length > 256)
     throw new Error('A stable local authorization partition is required.');
   const now = options.now ?? Date.now;
-  const fullInterval = positive(options.fullIntervalMs ?? 60000),
-    pollMs = positive(options.pollMs ?? 2000),
-    timeout = positive(options.timeoutMs ?? 10000),
-    ttl = positive(options.ttlMs ?? 30000);
+  const ttl = positive(options.ttlMs ?? 30000);
+  // Allow time for a full read before the current snapshot expires, even when polls keep succeeding.
+  const fullInterval = Math.min(positive(options.fullIntervalMs ?? 60000), Math.max(1, Math.floor(ttl / 2)));
+  const pollMs = Math.min(positive(options.pollMs ?? 2000), fullInterval);
+  const timeout = positive(options.timeoutMs ?? 10000);
   await mkdir(cacheDirectory, { recursive: true, mode: 0o700 });
   const dir = await lstat(cacheDirectory);
   if (!dir.isDirectory() || (dir.mode & 0o077) !== 0) throw new Error('Expected a private cache directory.');
@@ -92,9 +93,8 @@ export async function createReplica(options: ReplicaOptions) {
   let journal: Journal | undefined;
   let state = initialState(),
     authorized = false,
-    connected = false,
     force = true,
-    fullAt = 0,
+    recoveryAfter = 0,
     minimumSequence = 0;
   let pending: Promise<void> | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | undefined,
@@ -112,6 +112,7 @@ export async function createReplica(options: ReplicaOptions) {
       validateJournal(saved.journal, scope);
       state = applyJournal(initialState(), saved.journal, scope);
       journal = saved.journal;
+      recoveryAfter = now();
     } finally {
       await file.close();
     }
@@ -140,7 +141,7 @@ export async function createReplica(options: ReplicaOptions) {
     validateDiscovery(discovery, scope, provider);
     const current = state.get(scopeKey(scope));
     const request = { signal, after: current?.cursor ?? null, previousSequence: current?.sequence ?? null };
-    const tooOld = now() - fullAt >= fullInterval;
+    const tooOld = current?.lastConfirmedAt == null || now() - current.lastConfirmedAt >= fullInterval;
     const caps = discovery.capabilities;
     async function readPage() {
       if (!journal || force || tooOld || journal.length >= 769 || !(caps.poll || caps.subscribe)) {
@@ -162,13 +163,19 @@ export async function createReplica(options: ReplicaOptions) {
       const snap = result.snapshot;
       if (
         snap.sequence < Math.max(minimumSequence, current?.sequence ?? 0) ||
-        snap.observedAt < (current?.lastConfirmedAt ?? 0)
+        snap.observedAt < Math.max(recoveryAfter, current?.lastConfirmedAt ?? 0)
       )
         throw new Error('Stale snapshot.');
-      next = applyJournal(state, [snap], scope);
+      next = reduce(state, snap);
       const accepted = next.get(scopeKey(scope));
-      if (accepted?.sequence !== snap.sequence || accepted.lastConfirmedAt !== snap.observedAt)
+      if (
+        accepted?.resync ||
+        accepted?.sequence !== snap.sequence ||
+        accepted.lastConfirmedAt !== snap.observedAt
+      ) {
+        minimumSequence = Math.max(minimumSequence, accepted?.minimumSequence ?? 0);
         throw new Error('Snapshot did not reconcile.');
+      }
       candidate = [snap];
     } else {
       if (!journal) throw new Error('Missing checkpoint.');
@@ -177,7 +184,10 @@ export async function createReplica(options: ReplicaOptions) {
       for (const event of result.events) {
         const applied = reduce(next, event);
         if (applied.get(scopeKey(scope))?.resync) {
-          minimumSequence = Math.max(minimumSequence, event.sequence ?? 0);
+          for (const observed of result.events) {
+            minimumSequence = Math.max(minimumSequence, observed.sequence ?? 0);
+            recoveryAfter = Math.max(recoveryAfter, observed.receivedAt);
+          }
           throw new Error('Authoritative snapshot required.');
         }
         if (applied !== next) additions.push(event);
@@ -186,16 +196,18 @@ export async function createReplica(options: ReplicaOptions) {
       candidate = [journal[0], ...(journal.slice(1) as ProviderEvent[]), ...additions];
     }
     signal.throwIfAborted();
-    if (result.kind === 'snapshot' || next !== state) await save(candidate);
+    if (result.kind === 'snapshot' || next !== state) {
+      const observed = next.get(scopeKey(scope));
+      minimumSequence = Math.max(minimumSequence, observed?.sequence ?? 0);
+      recoveryAfter = Math.max(recoveryAfter, observed?.reconcileAfter ?? 0);
+      await save(candidate);
+    }
     journal = candidate;
     state = next;
     force = false;
     authorized = true;
-    connected = true;
-    if (result.kind === 'snapshot') {
-      fullAt = now();
-      minimumSequence = 0;
-    }
+    recoveryAfter = 0;
+    minimumSequence = 0;
   }
   function sync(): Promise<void> {
     if (stopped) return Promise.reject(new Error('Replica stopped.'));
@@ -205,14 +217,23 @@ export async function createReplica(options: ReplicaOptions) {
     const timer = setTimeout(() => controller.abort(), timeout);
     pending = perform(controller.signal)
       .catch(async (error: unknown) => {
-        connected = false;
         force = true;
         if (error instanceof ProviderAccessDenied) {
           authorized = false;
           journal = undefined;
           state = initialState();
           minimumSequence = 0;
+          recoveryAfter = 0;
           await rm(path, { force: true });
+        } else if (state.size) {
+          recoveryAfter = Math.max(now(), recoveryAfter, state.get(scopeKey(scope))?.reconcileAfter ?? 0);
+          state = reduce(state, {
+            type: 'connection',
+            schemaVersion: 1,
+            scope,
+            connected: false,
+            observedAt: recoveryAfter,
+          });
         }
         throw error;
       })
@@ -250,7 +271,7 @@ export async function createReplica(options: ReplicaOptions) {
       return authorized ? state : initialState();
     },
     get freshness() {
-      return !authorized ? 'unseen' : !connected ? 'disconnected' : getFreshness(state, scope, now(), ttl);
+      return authorized ? getFreshness(state, scope, now(), ttl) : 'unseen';
     },
     get sequence() {
       return authorized ? (state.get(scopeKey(scope))?.sequence ?? null) : null;

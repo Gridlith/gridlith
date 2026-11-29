@@ -4,7 +4,7 @@ import { chmod, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { getEntities } from '@gridlith/core';
+import { evaluateClosure, getEntities, getFreshness } from '@gridlith/core';
 import { ProviderAccessDenied } from '@gridlith/provider-sdk';
 import { createReplica } from '../dist/index.js';
 
@@ -164,12 +164,14 @@ test('invalid batches, store failures and slow providers preserve the published 
     await rm(f.dir);
     await rename(`${f.dir}-held`, f.dir);
   }
+  f.clock(3);
+  f.snapshot(snap(2, 3));
   await client.sync();
   assert.equal(client.sequence, 2);
   f.reply(() => new Promise(() => {}));
   await assert.rejects(client.sync(), /interrupted/);
-  f.snapshot(snap(3, 3));
-  f.clock(3);
+  f.snapshot(snap(3, 4));
+  f.clock(4);
   await client.sync();
   assert.equal(client.sequence, 3);
   const different = await createReplica({
@@ -187,4 +189,65 @@ test('invalid batches, store failures and slow providers preserve the published 
   assert.equal(different.state.size, 0);
   await chmod(f.dir, 0o755);
   await assert.rejects(createReplica(f.opts), /private cache directory/);
+});
+
+test('a failed unsequenced poll blocks core closure until a newer complete observation', async (t) => {
+  const f = await setup(t),
+    { client } = f;
+  const original = {
+    ...snap(1, 100),
+    entities: [
+      { type: 'organization', id: 'org', name: 'Studio' },
+      { type: 'workstream', id: 'group', organizationId: 'org', name: 'Studio tools' },
+      {
+        type: 'project',
+        id: 'project',
+        workstreamId: 'group',
+        name: 'Pilot',
+        goal: 'Review the sample',
+        acceptanceCriteria: ['Reviewed'],
+        ownerId: 'lead',
+        mode: 'finite',
+        closurePolicy: 'owner-confirm',
+        lifecycle: 'active',
+        requiredTaskIds: [],
+        requiredArtifactIds: [],
+      },
+      task,
+    ],
+  };
+  f.clock(100);
+  f.snapshot(original);
+  await client.sync();
+  assert.equal(evaluateClosure(client.state, scope, 'project', 100, 10).status, 'ready-to-close');
+  const { sequence: _sequence, ...unordered } = event(2);
+  f.clock(102);
+  f.reply((req) => ({ kind: 'events', after: req.after, events: [{ ...unordered, receivedAt: 105 }] }));
+  await assert.rejects(client.sync());
+  assert.equal(client.sequence, 1);
+  assert.equal(getFreshness(client.state, scope, 105, 10), 'disconnected');
+  assert.equal(evaluateClosure(client.state, scope, 'project', 105, 10).status, 'blocked');
+  f.clock(105);
+  f.snapshot({ ...original, observedAt: 104 });
+  await assert.rejects(client.sync());
+  assert.equal(client.freshness, 'disconnected');
+  f.clock(106);
+  f.snapshot({ ...original, observedAt: 106 });
+  await client.sync();
+  assert.equal(evaluateClosure(client.state, scope, 'project', 106, 10).status, 'ready-to-close');
+});
+
+test('a healthy replica requests fresh full coverage before its TTL despite a longer full interval', async (t) => {
+  const f = await setup(t);
+  await f.client.sync();
+  f.reply((req) => ({ kind: 'events', after: req.after, events: [] }));
+  f.clock(4);
+  await f.client.sync();
+  assert.equal(f.calls(), 1);
+  f.clock(6);
+  f.snapshot(snap(1, 6));
+  await f.client.sync();
+  assert.equal(f.calls(), 2);
+  f.clock(11);
+  assert.equal(f.client.freshness, 'fresh');
 });

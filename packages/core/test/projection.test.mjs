@@ -125,3 +125,36 @@ test('acknowledging a closed track removes it from the active view while the sna
     9,
   );
 });
+
+test('a project-only request remains inspectable without occupying a task slot', () => {
+  const projectId = first.projectId;
+  const request = {
+    type: 'attention',
+    id: 'project-review',
+    projectId,
+    reason: 'review',
+    ownerId: 'studio-lead',
+    blocking: true,
+    resolved: false,
+  };
+  const baseline = projectMatrix(state, scope, options);
+  const next = reduce(initialState(), {
+    ...seed,
+    entities: [...seed.entities.filter((e) => e.type !== 'attention'), request],
+  });
+  const filtered = projectMatrix(next, scope, { ...options, attentionOnly: true }, baseline.slots);
+  assert.equal(filtered.columns.length, 1);
+  assert.deepEqual(filtered.columns[0].projects[0].projectAttention, [request]);
+  assert.equal(
+    filtered.columns[0].cells.every((cell) => cell === null),
+    true,
+  );
+  assert.deepEqual(filtered.slots, baseline.slots);
+  const folded = projectMatrix(
+    next,
+    scope,
+    { ...options, attentionOnly: true, foldedWorkstreamIds: ['group-0'] },
+    filtered.slots,
+  );
+  assert.deepEqual(folded.columns[0].projects[0].projectAttention, [request]);
+});
