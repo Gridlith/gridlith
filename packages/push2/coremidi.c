@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Local CoreMIDI helper. Its only input is a pad note and palette index; outputs are pressed pads and navigation buttons.
+// Local CoreMIDI helper for pad rendering, navigation and explicit User-port handoff.
 #include <CoreMIDI/CoreMIDI.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdatomic.h>
@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include "midi-input.h"
 
-static atomic_bool user_mode;
+static _Atomic(MidiOwnership) ownership = MIDI_AWAIT_USER;
 static MidiInput midi_input;
 static MIDIEndpointRef endpoint(const char *name, int source) {
     MIDIEndpointRef match = 0;
@@ -34,8 +34,9 @@ static void incoming(const MIDIPacketList *list, void *unused, void *connection)
             uint8_t value = 0;
             MidiEvent event = midi_input_byte(&midi_input, packet->data[j], &value);
             if (event == MIDI_MODE) {
-                atomic_store(&user_mode, value == 1);
-            } else if ((event == MIDI_PAD || event == MIDI_NAV) && atomic_load(&user_mode)) {
+                MidiOwnership observed = atomic_load(&ownership);
+                while (!atomic_compare_exchange_weak(&ownership, &observed, midi_observe_mode(observed, value))) {}
+            } else if ((event == MIDI_PAD || event == MIDI_NAV) && atomic_load(&ownership) == MIDI_OWN_USER) {
                 printf("%s %u\n", event == MIDI_PAD ? "pad" : "nav", (unsigned)value);
                 fflush(stdout);
             }
@@ -48,6 +49,33 @@ static OSStatus send_bytes(MIDIPortRef port, MIDIEndpointRef output, const Byte 
     if (!MIDIPacketListAdd(&packets, sizeof(packets), packet, 0, size, data)) return -1;
     return MIDISend(port, output, &packets);
 }
+static bool same_ports(const char *name, MIDIEndpointRef source, MIDIEndpointRef dest) {
+    SInt32 source_offline = 0, dest_offline = 0;
+    return endpoint(name, 1) == source && endpoint(name, 0) == dest &&
+        MIDIObjectGetIntegerProperty(source, kMIDIPropertyOffline, &source_offline) == noErr && !source_offline &&
+        MIDIObjectGetIntegerProperty(dest, kMIDIPropertyOffline, &dest_offline) == noErr && !dest_offline;
+}
+
+static int return_to_live(const char *name, MIDIEndpointRef source, MIDIEndpointRef dest, MIDIPortRef output) {
+    for (Byte key = 36; key <= 99; key++) {
+        if (atomic_load(&ownership) != MIDI_OWN_USER || !same_ports(name, source, dest)) return 4;
+        const Byte off[] = {0x90, key, 0};
+        if (send_bytes(output, dest, off, sizeof(off))) return 4;
+    }
+    MidiOwnership expected = MIDI_OWN_USER;
+    if (!same_ports(name, source, dest) ||
+        !atomic_compare_exchange_strong(&ownership, &expected, MIDI_RELEASING)) return 4;
+    Byte command[sizeof(user_mode_command)];
+    memcpy(command, user_mode_command, sizeof(command));
+    command[sizeof(command) - 2] = 0; // Live mode, addressed to the original User port.
+    if (atomic_load(&ownership) != MIDI_RELEASING || send_bytes(output, dest, command, sizeof(command))) return 4;
+    for (int wait = 0; wait < 20 && atomic_load(&ownership) == MIDI_RELEASING; wait++) {
+        if (!same_ports(name, source, dest)) return 4;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    }
+    return atomic_load(&ownership) == MIDI_RETURNED ? 0 : 4;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2 || strncmp(argv[1], "Ableton Push 2 User Port", 23) || strstr(argv[1], "Live")) return 2;
     MIDIClientRef client = 0;
@@ -58,29 +86,35 @@ int main(int argc, char **argv) {
         || MIDIOutputPortCreate(client, CFSTR("Pads out"), &output)
         || MIDIPortConnectSource(input, source, NULL)
         || send_bytes(output, dest, user_mode_command, sizeof(user_mode_command))) return 3;
-    for (int wait = 0; !atomic_load(&user_mode) && wait < 20; wait++) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
-    int result = 0, note, color;
+    for (int wait = 0; atomic_load(&ownership) == MIDI_AWAIT_USER && wait < 20; wait++) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    }
+    int result = 4;
     char line[48];
     setvbuf(stdin, NULL, _IONBF, 0);
-    while (atomic_load(&user_mode)) {
+    while (atomic_load(&ownership) == MIDI_OWN_USER) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
-        if (endpoint(argv[1], 1) != source || endpoint(argv[1], 0) != dest) { result = 4; break; }
+        if (!same_ports(argv[1], source, dest)) break;
         struct pollfd fd = {STDIN_FILENO, POLLIN, 0};
         int ready = poll(&fd, 1, 250);
-        if (ready < 0) { result = 4; break; }
+        if (ready < 0 || (fd.revents & (POLLERR | POLLNVAL))) break;
         if (!ready) continue;
+        // The parent explicitly requests release before closing its pipe. A
+        // bare HUP/EOF, bad line or send failure must never switch devices.
         if (!fgets(line, sizeof(line), stdin)) break;
-        if (sscanf(line, "%d %d", &note, &color) != 2 || note < 36 || note > 99 || color < 0 || color > 127) {result=4;break;}
-        if (!atomic_load(&user_mode)) break;
-        const Byte message[] = {0x90, (Byte)note, (Byte)color};
-        if (send_bytes(output, dest, message, sizeof(message))) { result=4;break; }
-    }
-    if (atomic_load(&user_mode) && endpoint(argv[1], 0) == dest) {
-        for (Byte key = 36; key <= 99; key++) {
-            const Byte off[] = {0x90, key, 0};
-            send_bytes(output, dest, off, sizeof(off));
+        if (!strcmp(line, "release\n")) {
+            result = return_to_live(argv[1], source, dest, output);
+            break;
         }
-    } else result=4;
+        int note, color, consumed = 0;
+        char separator;
+        if (sscanf(line, "%3d%c%3d%n", &note, &separator, &color, &consumed) != 3 ||
+            separator != ' ' || strcmp(line + consumed, "\n") ||
+            note < 36 || note > 99 || color < 0 || color > 127) break;
+        if (atomic_load(&ownership) != MIDI_OWN_USER || !same_ports(argv[1], source, dest)) break;
+        const Byte message[] = {0x90, (Byte)note, (Byte)color};
+        if (send_bytes(output, dest, message, sizeof(message))) break;
+    }
     MIDIClientDispose(client);
     return result;
 }
