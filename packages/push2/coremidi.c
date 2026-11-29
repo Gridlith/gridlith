@@ -2,6 +2,7 @@
 // Local CoreMIDI helper for pad rendering, navigation and explicit User-port handoff.
 #include <CoreMIDI/CoreMIDI.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,8 +58,8 @@ static bool same_ports(const char *name, MIDIEndpointRef source, MIDIEndpointRef
         MIDIObjectGetIntegerProperty(dest, kMIDIPropertyOffline, &dest_offline) == noErr && !dest_offline;
 }
 
-// CoreFoundation may return before the requested interval. Measure the actual
-// acknowledgement window independently of how many run-loop calls complete.
+// CoreMIDI receives mode replies on its own thread. Sleep between ownership
+// checks even when this thread has no run-loop sources.
 static bool wait_for_mode(const char *name, MIDIEndpointRef source, MIDIEndpointRef dest,
                           MidiOwnership pending, MidiOwnership confirmed) {
     const uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) + 2000000000ULL;
@@ -66,8 +67,8 @@ static bool wait_for_mode(const char *name, MIDIEndpointRef source, MIDIEndpoint
         uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         if (now >= deadline) break;
         uint64_t remaining = deadline - now;
-        double interval = (remaining < 100000000ULL ? remaining : 100000000ULL) / 1e9;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, interval, false);
+        struct timespec interval = {.tv_nsec = (long)(remaining < 50000000ULL ? remaining : 50000000ULL)};
+        if (nanosleep(&interval, NULL) < 0 && errno != EINTR) break;
     }
     if (atomic_load(&ownership) == confirmed && same_ports(name, source, dest)) return true;
     atomic_store(&ownership, MIDI_LOST);

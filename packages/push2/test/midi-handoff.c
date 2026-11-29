@@ -3,6 +3,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <assert.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 
@@ -10,7 +11,7 @@ enum { SOURCE = 7, DEST = 8, PORT = 9 };
 static MIDIEndpointRef present_source = SOURCE, present_dest = DEST;
 static unsigned pads_sent, commands_sent, waits;
 static int reply_mode, fail_after, takeover_after;
-static bool offline;
+static bool offline, interrupt_first_sleep, disconnect_on_sleep;
 static uint64_t elapsed_ns;
 static int user_ack_at_wait;
 
@@ -27,7 +28,7 @@ static OSStatus mock_online(MIDIObjectRef item, CFStringRef property, SInt32 *ou
     return noErr;
 }
 static OSStatus mock_send(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPacketList *packets);
-static SInt32 mock_wait(CFRunLoopMode mode, CFTimeInterval seconds, Boolean return_early);
+static int mock_sleep(const struct timespec *interval, struct timespec *remaining);
 #define MIDIGetNumberOfSources() 1
 #define MIDIGetNumberOfDestinations() 1
 #define MIDIGetSource(index) ((void)(index), present_source)
@@ -35,7 +36,9 @@ static SInt32 mock_wait(CFRunLoopMode mode, CFTimeInterval seconds, Boolean retu
 #define MIDIObjectGetStringProperty mock_name
 #define MIDIObjectGetIntegerProperty mock_online
 #define MIDISend mock_send
-#define CFRunLoopRunInMode mock_wait
+// An empty run loop provides no passive wait for acknowledgement.
+#define CFRunLoopRunInMode(mode, seconds, return_early) abort()
+#define nanosleep mock_sleep
 #define clock_gettime_nsec_np(clock) (assert((clock) == CLOCK_MONOTONIC_RAW), elapsed_ns)
 #define main coremidi_main
 #include "../coremidi.c"
@@ -64,12 +67,17 @@ static OSStatus mock_send(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPack
     return noErr;
 }
 
-static SInt32 mock_wait(CFRunLoopMode mode, CFTimeInterval seconds, Boolean return_early) {
-    (void)mode; (void)return_early;
-    assert(seconds > 0.0 && seconds <= 0.1);
-    // Simulate a source waking the run loop every 25 ms.
-    elapsed_ns += 25000000;
+static int mock_sleep(const struct timespec *interval, struct timespec *remaining) {
+    assert(remaining == NULL && interval->tv_sec == 0 && interval->tv_nsec > 0);
     ++waits;
+    assert(interval->tv_nsec <= 50000000 && waits <= 41);
+    if (waits == 1 && interrupt_first_sleep) {
+        elapsed_ns += 7000000;
+        errno = EINTR;
+        return -1;
+    }
+    elapsed_ns += (uint64_t)interval->tv_nsec;
+    if (disconnect_on_sleep) offline = true;
     if ((int)waits == user_ack_at_wait) device_mode(1);
     else if (reply_mode >= 0) device_mode(reply_mode);
     return 0;
@@ -84,6 +92,7 @@ static void reset(void) {
     present_source = SOURCE; present_dest = DEST; offline = false;
     pads_sent = commands_sent = waits = 0;
     elapsed_ns = 0; user_ack_at_wait = -1;
+    interrupt_first_sleep = disconnect_on_sleep = false;
     reply_mode = 0; fail_after = takeover_after = -1;
 }
 
@@ -91,7 +100,7 @@ int main(void) {
     for (int pre_ack = 0; pre_ack <= 2; pre_ack += 2) {
         reset(); atomic_store(&ownership, MIDI_AWAIT_USER);
         reply_mode = pre_ack;
-        user_ack_at_wait = 30; // After 20 early wakeups, but inside the two-second window.
+        user_ack_at_wait = 30; // A valid reply late in the two-second window.
         assert(wait_for_mode("Ableton Push 2 User Port", SOURCE, DEST, MIDI_AWAIT_USER, MIDI_OWN_USER));
         assert(waits == 30 && pads_sent == 0 && commands_sent == 0);
     }
@@ -105,7 +114,11 @@ int main(void) {
     reset(); reply_mode = 2;
     assert(release() != 0 && waits == 1);
     reset(); reply_mode = -1;
-    assert(release() != 0 && elapsed_ns == 2000000000ULL);
+    assert(release() != 0 && waits == 40 && elapsed_ns == 2000000000ULL);
+    reset(); reply_mode = -1; interrupt_first_sleep = true;
+    assert(release() != 0 && waits == 41 && elapsed_ns == 2000000000ULL);
+    reset(); reply_mode = -1; disconnect_on_sleep = true;
+    assert(release() != 0 && waits == 1 && elapsed_ns == 50000000ULL);
 
     reset(); present_source++;
     assert(release() != 0 && pads_sent == 0 && commands_sent == 0);
