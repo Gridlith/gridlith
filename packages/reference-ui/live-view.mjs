@@ -65,10 +65,7 @@ export function connectLiveView({ show, clear }) {
       show(data.snapshot, data.sourceOrigin);
       validUntil = data.validUntil;
       clearTimeout(expiry);
-      expiry = setTimeout(
-        () => reset('Refresh to confirm Paperclip access.'),
-        Math.max(0, validUntil - Date.now()),
-      );
+      expiry = setTimeout(expireView, Math.max(0, validUntil - Date.now()));
     } catch {
       if (generation === revision) reset('Paperclip unavailable. Refresh to check access.');
     } finally {
@@ -85,12 +82,15 @@ export function connectLiveView({ show, clear }) {
     clearTimeout(retry);
     reset('Refresh to confirm Paperclip access.');
   }
+  function expireView() {
+    conceal();
+    void refresh();
+  }
   function checkAge(event) {
     if (validUntil && Date.now() >= validUntil) {
       event?.preventDefault();
       event?.stopImmediatePropagation();
-      conceal();
-      void refresh();
+      expireView();
     }
   }
   document.addEventListener('visibilitychange', () => {
