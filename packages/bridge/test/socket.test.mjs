@@ -78,7 +78,7 @@ test('loopback pairing, projection, reconnect and rejection boundaries', async (
   };
   const send = (ws, v) => ws.send(JSON.stringify(v));
   async function receive(ws, v) {
-    const reply = once(ws, 'message');
+    const reply = once(ws, 'message', { signal: AbortSignal.timeout(5000) });
     send(ws, v);
     return JSON.parse((await reply)[0].toString());
   }
@@ -145,4 +145,33 @@ test('loopback pairing, projection, reconnect and rejection boundaries', async (
   assert.equal((await largeClose)[0], 1009);
   now = 200;
   await denied({ v: 1, op: 'resume', token: otherPair.token });
+
+  await t.test('pairing codes can retry at capacity until their original expiry', async () => {
+    const pair = (code) => ({ v: 1, op: 'pair', code });
+    let firstToken;
+    for (let i = 0; i < 32; i++) {
+      const client = await open();
+      const reply = await receive(client, pair(bridge.issuePairingCode()));
+      firstToken ??= reply.token;
+      client.close();
+      await once(client, 'close');
+    }
+
+    const retry = pair(bridge.issuePairingCode());
+    const expires = pair(bridge.issuePairingCode());
+    now += 2;
+    await denied(retry);
+    await denied(expires);
+
+    bridge.revoke(firstToken);
+    const client = await open();
+    const reply = await receive(client, retry);
+    assert.equal(reply.op, 'paired');
+    const closed = once(client, 'close');
+    bridge.revoke(reply.token);
+    await closed;
+    await denied(retry);
+    now += 3;
+    await denied(expires);
+  });
 });
