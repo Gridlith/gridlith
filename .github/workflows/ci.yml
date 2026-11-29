@@ -56,10 +56,10 @@ jobs:
       - run: npm install --global --ignore-scripts pnpm@11.28.9
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      - name: Pack, install and exercise the consumer without external networking
+      - name: Exercise packed core, Paperclip, bridge and Push with loopback only
         run: |
           sudo unshare --net -- /bin/bash -eu -c '
             ip link set lo up
             if ip route get 192.0.2.1 >/dev/null 2>&1; then exit 1; fi
-            exec sudo -H -u "$1" env PATH="$2" pnpm run acceptance
-          ' offline "$(id -un)" "$PATH"
+            exec sudo -H -u "$1" env -i PATH="$2" HOME="$3" node scripts/acceptance/run.mjs
+          ' offline "$(id -un)" "$PATH" "$HOME"

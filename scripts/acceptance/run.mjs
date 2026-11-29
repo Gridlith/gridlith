@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { exerciseStandalone } from './standalone.mjs';
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const core = join(root, 'packages/core');
 const required = [
@@ -106,6 +108,7 @@ assert.deepEqual(selectAt(getViewport(projected,1,1),1,1),{scope:studio,taskId:'
   console.log(
     'Core tarball contents, license notices, offline installation, ESM and TypeScript consumers passed.',
   );
+  exerciseStandalone(root, staging, archive, env);
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }
