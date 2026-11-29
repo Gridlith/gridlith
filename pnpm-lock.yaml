@@ -58,6 +58,8 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/push2: {}
+
   packages/reference-ui: {}
 
 packages:
