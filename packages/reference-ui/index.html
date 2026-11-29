@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gridlith · Session matrix</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.mjs"></script></head>
+<body>
+<header><strong>Gridlith</strong><span>Mission Control</span><span class="signal" id="signal"></span></header>
+<main>
+<div class="heading">
+<div><p id="workspace"></p>
+<h1>Session matrix</h1></div>
+<div id="summary"></div></div>
+<nav aria-label="Matrix views">
+<button type="button" id="portfolio" aria-pressed="true">Portfolio</button>
+<button type="button" id="attention" aria-pressed="false">Attention only</button>
+<label>Focus project <select id="focus">
+<option value="">All projects</option></select></label></nav>
+<div class="layout">
+<section aria-label="Session tracks">
+<div id="groups" class="controls"></div>
+<div class="scroll">
+<table aria-label="Project tracks and independent task slots">
+<thead id="track-head"></thead>
+<tbody id="slots"></tbody></table></div>
+<div class="paging">
+<div>
+<button type="button" id="prev-bank" aria-label="Previous project bank">←</button><span id="bank"></span>
+<button type="button" id="next-bank" aria-label="Next project bank">→</button></div>
+<div>
+<button type="button" id="prev-page" aria-label="Previous task page">↑</button><span id="page"></span>
+<button type="button" id="next-page" aria-label="Next task page">↓</button></div></div>
+</section>
+<aside aria-label="Task inspector">
+<div class="aside-label">Inspector</div>
+<div id="inspector" aria-live="polite"></div></aside></div>
+<footer><span id="provider-label"></span>
+<button type="button" id="connection">Refresh</button><span id="health" role="status"></span></footer></main></body></html>

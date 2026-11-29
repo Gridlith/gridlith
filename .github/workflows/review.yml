@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Trusted review
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trusted-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  private-review:
+    name: Private content review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Configure the secret only in an environment restricted to main.
+    # Use the same scanner locally until the environment can be protected.
+    environment: gridlith-hygiene
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.1
+          package-manager-cache: false
+      - name: Fetch proposed objects as data and check the event revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch \
+            --quiet --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+      - name: Scan PR metadata and Git objects with trusted base code
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          GRIDLITH_DENYLIST: ${{ secrets.GRIDLITH_DENYLIST }}
+        run: node scripts/ci/review.mjs private "$BASE" "$HEAD" "$GITHUB_EVENT_PATH"

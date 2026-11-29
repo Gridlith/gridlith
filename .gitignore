@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+.DS_Store
+.env
+.env.*
+packages/*/LICENSE
+packages/*/NOTICE

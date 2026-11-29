@@ -1,0 +1,36 @@
+{
+  "name": "@gridlith/provider-sdk",
+  "version": "0.0.0",
+  "description": "Read-only provider contracts and validation for Gridlith.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gridlith/gridlith.git",
+    "directory": "packages/provider-sdk"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "prepack": "node ../../scripts/package-notices.mjs"
+  },
+  "dependencies": {
+    "@gridlith/core": "workspace:*"
+  }
+}
