@@ -173,11 +173,12 @@ export async function startBridge(options: BridgeOptions) {
             msg.v === 1 &&
             msg.op === 'pair' &&
             typeof msg.code === 'string' &&
-            codes.delete(msg.code) &&
-            sessions.size < 32
+            sessions.size < 32 &&
+            codes.has(msg.code)
           ) {
             token = randomBytes(32).toString('base64url');
             sessions.set(token, { expires: now() + sessionTtl, sockets: new Set([ws]) });
+            codes.delete(msg.code);
             send({ v: 1, op: 'paired', token });
           } else if (
             object(msg, ['v', 'op', 'token']) &&
