@@ -15,6 +15,13 @@ Open the loopback URL printed by the server. The session matrix uses synthetic e
 
 ## Development
 
-Use the Node version in `.nvmrc` and pnpm 11.28.9. Run `pnpm install --frozen-lockfile`, `pnpm run lint`, `pnpm run typecheck` and `pnpm test`. The test command builds the packages first. Run `pnpm run acceptance` to install and exercise the packed core in a fresh consumer.
+Use the Node version in `.nvmrc` and pnpm 11.28.9. Run `pnpm install --frozen-lockfile`, `pnpm run lint`, `pnpm run typecheck` and `pnpm test`. The test command builds the packages first. Run `pnpm run acceptance` to install and exercise the packed core and standalone adapters in fresh consumers.
 
-The workspace is in private development. The workspace includes `@gridlith/core` and the reference UI. See [the implementation map](docs/implementation-map.md) for the development sequence.
+## Providers and devices
+
+- [Paperclip](packages/paperclip/README.md) reads selected projects, issues, run summaries and attention with the configured viewer's permissions.
+- [The bridge](packages/bridge/README.md) serves a paired loopback connection. Start `pnpm run bridge:demo` in a terminal for a synthetic session.
+- [The Push 2 client](packages/push2/README.md) can join the bridge from a second terminal. Use `node packages/push2/cli.mjs <bridge-url>` to start the simulator and enter the one-use code shown by the host. The optional macOS MIDI mode requires an explicitly selected device.
+- [The core](packages/core/README.md) defines the execution model and matrix projection. [The provider SDK](packages/provider-sdk/README.md) defines read-only integration contracts.
+
+The workspace is in private development. See [the implementation map](docs/implementation-map.md) for the development sequence.
