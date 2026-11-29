@@ -32,7 +32,9 @@ async function main(args) {
     if (done) return;
     done = true;
     client?.stop();
-    midi?.close();
+    midi?.close().then((returned) => {
+      if (!returned) console.error('Push 2 did not confirm a return to Live mode.');
+    });
     input.setRawMode(false);
     input.pause();
     input.removeAllListeners('keypress');

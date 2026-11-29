@@ -21,6 +21,17 @@ static void check(MidiInput *input, const uint8_t *bytes, size_t size, const Exp
 }
 
 int main(void) {
+    MidiOwnership starting = midi_observe_mode(MIDI_AWAIT_USER, 0);
+    assert(starting == MIDI_AWAIT_USER);
+    starting = midi_observe_mode(starting, 2);
+    assert(starting == MIDI_AWAIT_USER);
+    assert(midi_observe_mode(starting, 1) == MIDI_OWN_USER);
+    assert(midi_observe_mode(MIDI_OWN_USER, 0) == MIDI_LOST);
+    assert(midi_observe_mode(MIDI_OWN_USER, 2) == MIDI_LOST);
+    assert(midi_observe_mode(MIDI_LOST, 1) == MIDI_LOST);
+    assert(midi_observe_mode(MIDI_RELEASING, 1) == MIDI_RELEASING);
+    assert(midi_observe_mode(MIDI_RELEASING, 2) == MIDI_LOST);
+    assert(midi_observe_mode(MIDI_RELEASING, 0) == MIDI_RETURNED);
     const Expected mode_on[] = {{MIDI_MODE, 1}};
     // Exercise every split, including an observed six-byte header followed by the three-byte tail.
     for (size_t split = 1; split < sizeof(user_mode_command); ++split) {

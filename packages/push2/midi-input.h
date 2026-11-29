@@ -8,6 +8,22 @@
 
 static const uint8_t user_mode_command[] = {0xf0, 0x00, 0x21, 0x1d, 0x01, 0x01, 0x0a, 0x01, 0xf7};
 
+typedef enum {
+    MIDI_AWAIT_USER, MIDI_OWN_USER, MIDI_LOST, MIDI_RELEASING, MIDI_RETURNED
+} MidiOwnership;
+
+// Only a confirmed User session can be handed back. Once ownership is lost, a
+// subsequent mode broadcast cannot rearm this attachment.
+static inline MidiOwnership midi_observe_mode(MidiOwnership state, uint8_t mode) {
+    if (state == MIDI_AWAIT_USER) return mode == 1 ? MIDI_OWN_USER : MIDI_AWAIT_USER;
+    if (state == MIDI_OWN_USER) return mode == 1 ? MIDI_OWN_USER : MIDI_LOST;
+    if (state == MIDI_RELEASING) {
+        if (mode == 0) return MIDI_RETURNED;
+        if (mode != 1) return MIDI_LOST;
+    }
+    return state;
+}
+
 typedef struct {
     uint8_t sysex[sizeof(user_mode_command)];
     size_t sysex_size;

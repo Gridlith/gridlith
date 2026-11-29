@@ -87,16 +87,22 @@ export function openMidi(name, onPress, onMove, onLost) {
   }
   child.stdin.on('error', lost);
   child.on('error', lost);
-  child.on('close', () => {
-    input.close();
-    rmSync(dir, { recursive: true, force: true });
-    lost();
+  const released = new Promise((resolve) => {
+    child.once('close', (code) => {
+      input.close();
+      rmSync(dir, { recursive: true, force: true });
+      lost();
+      resolve(code === 0);
+    });
   });
   return {
     render: surface.render,
     close() {
-      closed = true;
-      child.stdin.end();
+      if (!closed) {
+        closed = true;
+        child.stdin.end('release\n');
+      }
+      return released;
     },
   };
 }
