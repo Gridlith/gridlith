@@ -13,6 +13,7 @@
   "files": [
     "*.mjs",
     "coremidi.c",
+    "midi-input.h",
     "README.md",
     "LICENSE",
     "NOTICE"

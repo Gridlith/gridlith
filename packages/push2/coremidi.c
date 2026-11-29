@@ -8,9 +8,10 @@
 #include <string.h>
 #include <poll.h>
 #include <unistd.h>
+#include "midi-input.h"
 
 static atomic_bool user_mode;
-static const Byte user_mode_command[] = {0xf0, 0, 0x21, 0x1d, 1, 1, 0x0a, 1, 0xf7};
+static MidiInput midi_input;
 static MIDIEndpointRef endpoint(const char *name, int source) {
     MIDIEndpointRef match = 0;
     ItemCount count = source ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
@@ -29,18 +30,13 @@ static void incoming(const MIDIPacketList *list, void *unused, void *connection)
     (void)unused; (void)connection;
     const MIDIPacket *packet = &list->packet[0];
     for (UInt32 i = 0; i < list->numPackets; i++, packet = MIDIPacketNext(packet)) {
-        const Byte *data = packet->data;
-        if (packet->length == sizeof(user_mode_command) && !memcmp(data, user_mode_command, 7)) {
-            atomic_store(&user_mode, data[7] == 1 && data[8] == 0xf7);
-            continue;
-        }
-        if (!atomic_load(&user_mode)) continue;
-        for (size_t j = 0; j + 2 < packet->length; j += 3) {
-            if (data[j] == 0x90 && data[j+1] >= 36 && data[j+1] <= 99 && data[j+2] > 0 && data[j+2] < 128) {
-                printf("pad %u\n", data[j+1]);
-                fflush(stdout);
-            } else if (data[j] == 0xb0 && data[j+1] >= 44 && data[j+1] <= 47 && data[j+2] == 127) {
-                printf("nav %u\n", data[j+1]);
+        for (size_t j = 0; j < packet->length; j++) {
+            uint8_t value = 0;
+            MidiEvent event = midi_input_byte(&midi_input, packet->data[j], &value);
+            if (event == MIDI_MODE) {
+                atomic_store(&user_mode, value == 1);
+            } else if ((event == MIDI_PAD || event == MIDI_NAV) && atomic_load(&user_mode)) {
+                printf("%s %u\n", event == MIDI_PAD ? "pad" : "nav", (unsigned)value);
                 fflush(stdout);
             }
         }
@@ -75,6 +71,7 @@ int main(int argc, char **argv) {
         if (!ready) continue;
         if (!fgets(line, sizeof(line), stdin)) break;
         if (sscanf(line, "%d %d", &note, &color) != 2 || note < 36 || note > 99 || color < 0 || color > 127) {result=4;break;}
+        if (!atomic_load(&user_mode)) break;
         const Byte message[] = {0x90, (Byte)note, (Byte)color};
         if (send_bytes(output, dest, message, sizeof(message))) { result=4;break; }
     }
