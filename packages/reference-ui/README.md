@@ -9,3 +9,40 @@ The core exports `projectMatrix(state, scope, options, previousSlots?)`. Pass th
 Run `pnpm test` for deterministic fixture replay, stable allocation and viewport parity, and `pnpm run acceptance` for a separate installed-tarball replay. The simulator uses synthetic data. Physical pad behavior and live provider parity need their own checks.
 
 For an optional browser regression run, use a test environment with Playwright 1.65.1 and Chromium. Run `node packages/reference-ui/browser-smoke.mjs` after building. A separate test environment can supply `PLAYWRIGHT_MODULE` (absolute path to its Playwright module) and `CHROME_BIN` (installed Chrome executable). An optional positional PNG path saves the resulting view. The harness launches a temporary browser context, blocks requests outside the fixture origin and exercises actual clicks, keyboard navigation and reconnect.
+
+## Open a Paperclip matrix
+
+Run this from an installed, built checkout. Keep a local JSON configuration outside the repository with the exact authorized installation, company and project IDs. For example:
+
+```json
+{
+  "origin": "https://paperclip.example.invalid",
+  "companyId": "sample-company",
+  "companyPrefix": "SMP",
+  "companyName": "Sample company",
+  "workspaceId": "sample-desk",
+  "projects": [
+    {
+      "projectId": "sample-project",
+      "workstreamId": "sample-workstream",
+      "workstreamName": "Sample workstream",
+      "ownerId": "sample-owner",
+      "goal": "Observe the authorized test project."
+    }
+  ]
+}
+```
+
+Set `PAPERCLIP_READ_TOKEN` in the host environment using the authorized viewer credential. For an explicitly anonymous local installation using an HTTP literal loopback origin, set `"anonymousLoopback": true` in the config and omit the token. Leave the credential out of the JSON file. Start the view in a local terminal:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+node packages/reference-ui/paperclip-serve.mjs /path/to/your-local-config.json
+```
+
+Open the one-use link printed on the controlling terminal within 60 seconds. The browser exchanges its fragment for a 15-minute tab session and removes the fragment from the address bar. Reloading the page or opening a second tab requires a new pairing link. Send SIGUSR1 to the Node process for another link, or restart the view. Stop it with Ctrl-C. This is a loopback-only operator view. The people given pairing links share the permissions of the configured upstream viewer. Use separate host processes and credentials for different upstream identities.
+
+The browser can request only a fresh normalized snapshot for the operator-configured scope. The host retains the source credential and reads the authorized project list, issue index, recent run summaries and personal attention feed. The browser displays the resulting task/project labels, attempts, attention and canonical source links. Opening a source link requires the source installation's own browser authorization. The client refreshes every ten seconds while visible, hides expired data after at most fifteen seconds and clears labels, links, filters and selection on access or transport failure. Switching away hides the live data. Returning to the tab rechecks access. No browser cookie, local storage or session storage is used. The studio simulator remains available at its usual command.
+
+Run `node packages/reference-ui/paperclip-browser-smoke.mjs` in the same Chromium/Playwright test environment as the default browser smoke. It checks a synthetic HTTP source through the real adapter and browser, including one-use pairing, tab isolation, link validation, loss of authorization, unavailable source, expiry and recovery.

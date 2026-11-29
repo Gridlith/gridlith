@@ -9,10 +9,10 @@
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.mjs"></script></head>
 <body>
-<header><strong>Gridlith</strong><span>Mission Control</span><span class="signal" id="signal">Simulator</span></header>
+<header><strong>Gridlith</strong><span>Mission Control</span><span class="signal" id="signal"></span></header>
 <main>
 <div class="heading">
-<div><p>Studio workspace</p>
+<div><p id="workspace"></p>
 <h1>Session matrix</h1></div>
 <div id="summary"></div></div>
 <nav aria-label="Matrix views">
@@ -38,5 +38,5 @@
 <aside aria-label="Task inspector">
 <div class="aside-label">Inspector</div>
 <div id="inspector" aria-live="polite"></div></aside></div>
-<footer><span>Synthetic provider</span>
-<button type="button" id="connection">Simulate disconnect</button><span id="health" role="status"></span></footer></main></body></html>
+<footer><span id="provider-label"></span>
+<button type="button" id="connection">Refresh</button><span id="health" role="status"></span></footer></main></body></html>

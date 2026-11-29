@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEntities, getViewport, initialState, projectMatrix, reduce, selectAt } from './core/index.js';
-import { scope, snapshot } from './fixture.mjs';
 
-const seed = snapshot();
-let state = reduce(initialState(), seed);
-let now = seed.observedAt;
-let sequence = seed.sequence;
+const live = location.pathname === '/paperclip';
+const fixture = live ? null : await import('./fixture.mjs');
+const emptyScope = { workspaceId: 'unpaired', providerInstanceId: 'none' };
+let scope = fixture?.scope ?? emptyScope;
+let sourceOrigin,
+  refreshLive,
+  liveStatus = 'Checking Paperclip access…';
+
+const seed = fixture?.snapshot();
+let state = seed ? reduce(initialState(), seed) : initialState();
+let now = seed?.observedAt ?? Date.now();
+let sequence = seed?.sequence ?? 0;
 let connected = true;
 let matrix;
 let viewport;
@@ -20,24 +27,36 @@ const make = (tag, text) => {
   return element;
 };
 const entities = () => getEntities(state, scope);
-const groups = entities().filter((item) => item.type === 'workstream');
-const projects = entities().filter((item) => item.type === 'project');
-for (const project of projects) {
-  const option = make('option', project.name);
-  option.value = project.id;
-  el('focus').append(option);
+let groups = [],
+  projects = [];
+el('signal').textContent = live ? 'Paperclip' : 'Simulator';
+el('workspace').textContent = live ? 'Paperclip workspace' : 'Studio workspace';
+el('provider-label').textContent = live ? 'Paperclip' : 'Synthetic provider';
+function rebuildControls() {
+  const focus = el('focus').value;
+  el('focus').replaceChildren(new Option('All projects', ''));
+  el('groups').replaceChildren();
+  groups = entities().filter((item) => item.type === 'workstream');
+  projects = entities().filter((item) => item.type === 'project');
+  for (const project of projects) {
+    const option = make('option', project.name);
+    option.value = project.id;
+    el('focus').append(option);
+  }
+  for (const group of groups) {
+    const button = make('button');
+    button.addEventListener('click', () => {
+      if (folded.has(group.id)) folded.delete(group.id);
+      else folded.add(group.id);
+      el('focus').value = '';
+      render();
+    });
+    button.dataset.group = group.id;
+    el('groups').append(button);
+  }
+  if (projects.some((p) => p.id === focus)) el('focus').value = focus;
 }
-for (const group of groups) {
-  const button = make('button');
-  button.addEventListener('click', () => {
-    if (folded.has(group.id)) folded.delete(group.id);
-    else folded.add(group.id);
-    el('focus').value = '';
-    render();
-  });
-  button.dataset.group = group.id;
-  el('groups').append(button);
-}
+rebuildControls();
 function setMode(attention) {
   el('attention').setAttribute('aria-pressed', String(attention));
   el('portfolio').setAttribute('aria-pressed', String(!attention));
@@ -65,6 +84,10 @@ for (const [id, change] of [
   });
 }
 el('connection').addEventListener('click', () => {
+  if (live) {
+    void refreshLive?.();
+    return;
+  }
   connected = !connected;
   now++;
   state = reduce(
@@ -111,7 +134,17 @@ function showInspector() {
   if (task.sourceUrl) {
     try {
       const url = new URL(task.sourceUrl);
-      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+      if (
+        ['https:', 'http:'].includes(url.protocol) &&
+        !url.username &&
+        !url.password &&
+        (!live ||
+          (url.origin === sourceOrigin &&
+            !url.search &&
+            !url.hash &&
+            /^\/[A-Za-z0-9][A-Za-z0-9_-]*\/issues\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(url.pathname) &&
+            url.pathname.split('/').at(-1) === task.id))
+      ) {
         const a = make('a', 'Open source');
         a.href = url.href;
         a.rel = 'noopener noreferrer';
@@ -122,6 +155,7 @@ function showInspector() {
       /* A malformed source location cannot be opened. */
     }
   }
+  if (live) return;
   const details = make('details');
   details.append(make('summary', 'View fixture source'), make('pre', JSON.stringify(task, null, 2)));
   pane.append(details);
@@ -135,7 +169,7 @@ function choose(button, open = false) {
   if (open) {
     const source = el('inspector').querySelector('a');
     if (source) source.click();
-    else el('inspector').querySelector('details').open = true;
+    else if (!live) el('inspector').querySelector('details').open = true;
   }
 }
 function render() {
@@ -144,8 +178,8 @@ function render() {
     state,
     scope,
     {
-      nowMs: now,
-      ttlMs: 20,
+      nowMs: live ? Date.now() : now,
+      ttlMs: live ? 15000 : 20,
       attentionOnly,
       focusProjectId: el('focus').value || undefined,
       foldedWorkstreamIds: [...folded],
@@ -252,8 +286,14 @@ function render() {
   if (tabStop) tabStop.tabIndex = 0;
   el('summary').textContent =
     `${projects.length} projects · ${entities().filter((e) => e.type === 'task').length} tasks`;
-  el('connection').textContent = connected ? 'Simulate disconnect' : 'Reconnect simulator';
-  el('health').textContent = `Provider ${matrix.freshness}`;
+  el('connection').textContent = live
+    ? 'Refresh Paperclip'
+    : connected
+      ? 'Simulate disconnect'
+      : 'Reconnect simulator';
+  el('health').textContent = live
+    ? liveStatus || `Paperclip ${matrix.freshness}`
+    : `Provider ${matrix.freshness}`;
   document.body.classList.toggle('stale', matrix.freshness !== 'fresh');
   showInspector();
 }
@@ -297,3 +337,39 @@ el('slots').addEventListener('keydown', (event) => {
   }
 });
 render();
+
+if (live) {
+  const { connectLiveView } = await import('./live-view.mjs');
+  refreshLive = connectLiveView({
+    show(snapshot, origin) {
+      const checked = new URL(origin);
+      if (
+        checked.origin !== origin ||
+        (checked.protocol !== 'https:' &&
+          !(checked.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(checked.hostname)))
+      )
+        throw new Error();
+      if (snapshot.type !== 'snapshot' || snapshot.complete !== true) throw new Error();
+      const next = reduce(initialState(), snapshot);
+      sourceOrigin = origin;
+      state = next;
+      scope = snapshot.scope;
+      liveStatus = '';
+      rebuildControls();
+      render();
+    },
+    clear(message) {
+      state = initialState();
+      scope = emptyScope;
+      selected = undefined;
+      matrix = undefined;
+      sourceOrigin = undefined;
+      folded.clear();
+      bank = 0;
+      page = 0;
+      liveStatus = message;
+      rebuildControls();
+      render();
+    },
+  });
+}
