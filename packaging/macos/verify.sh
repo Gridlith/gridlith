@@ -1,0 +1,80 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+if [[ $# != 1 ]]; then
+  echo 'Usage: verify.sh /path/to/Gridlith.pkg' >&2
+  exit 2
+fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+pkgutil --expand-full "$1" "$scratch/expanded"
+app="$scratch/expanded/Payload/Gridlith.app"
+resources="$app/Contents/Resources"
+codesign --verify --deep --strict "$app"
+for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/bin/gridlith-push2-device"; do
+  [[ $(lipo -archs "$binary") == arm64 ]]
+done
+[[ $("$resources/bin/node" -p 'process.version') == v22.23.1 ]]
+test -s "$resources/licenses/Node-LICENSE"
+test -s "$resources/licenses/LICENSE"
+test -s "$resources/licenses/NOTICE"
+mkdir -m 700 "$scratch/home"
+# Exercise the packaged host with an empty home, no provider credential and no device.
+python3 - "$resources" "$scratch/home" <<'PY'
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+from urllib.request import build_opener, ProxyHandler
+
+resources = Path(sys.argv[1])
+host = subprocess.Popen(
+    [resources / "bin/node", "packages/reference-ui/review/server.mjs"],
+    cwd=resources / "runtime",
+    env={"HOME": sys.argv[2], "PATH": "/usr/bin:/bin", "TMPDIR": sys.argv[2]},
+    stdout=subprocess.PIPE,
+)
+opener = build_opener(ProxyHandler({}))
+
+def next_url():
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if not select.select([host.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        line = host.stdout.readline()
+        if not line:
+            raise RuntimeError("Packaged host exited before pairing")
+        message = json.loads(line)
+        if "url" in message:
+            url = message["url"]
+            parts = urlsplit(url)
+            if parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port:
+                raise RuntimeError("Unexpected pairing origin")
+            return url
+    raise RuntimeError("Packaged host did not offer pairing")
+
+try:
+    first = next_url()
+    with opener.open(first, timeout=5) as page:
+        if page.status != 200 or not page.read():
+            raise RuntimeError("Packaged browser view unavailable")
+    host.send_signal(signal.SIGUSR1)
+    if first == next_url():
+        raise RuntimeError("Host did not rotate the pairing link")
+finally:
+    host.terminate()
+    try:
+        host.wait(6)
+    except subprocess.TimeoutExpired:
+        host.kill()
+        host.wait()
+        raise
+if host.returncode != 0:
+    raise SystemExit("Packaged host did not shut down cleanly")
+print("Installer payload, code seal, arm64 binaries, bundled runtime, demo, pairing and shutdown passed")
+PY
