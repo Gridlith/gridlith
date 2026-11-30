@@ -155,3 +155,62 @@ test('switching choices replaces the preview and accepts only its latest confirm
   await act({ type: 'confirm', nonce: latestFrame.pending.nonce });
   assert.deepEqual(writes, [{ id: 'q', revision: '1', optionId: '6', confirmed: true }]);
 });
+
+test('read indicators follow explicit views of each visible question revision across surfaces', async () => {
+  const task = (id, options = [{ id: 'x', label: 'First' }]) => ({
+    id,
+    revision: '1',
+    title: id,
+    text: 'A question',
+    options,
+  });
+  let items = [task('first'), task('info', []), task('second')];
+  const viewed = new Set();
+  const written = [];
+  const source = { list: async () => items };
+  const session = createSession(source, { viewed, onViewed: (key) => written.push(key) });
+  const act = (type, more) => session.act({ frameKey: session.frame().frameKey, type, ...more });
+  const unread = () => session.frame().cells.map((cell) => cell.unread);
+  await session.refresh();
+  assert.equal(session.frame().selectedId, 'first');
+  assert.equal(session.frame().canNext, true);
+  assert.deepEqual(unread(), [true, false, true]);
+  const stale = session.frame().frameKey;
+  items = [items[0], items[1], { ...items[2], revision: '2' }];
+  await session.refresh();
+  await act('pad', { frameKey: stale, row: 2, column: 0 });
+  await act('option', { index: 3 });
+  assert.equal(written.length, 0);
+  await act('option', { index: 0 });
+  await act('scroll', { delta: 1 });
+  assert.deepEqual(unread(), [false, false, true]);
+  await session.refresh();
+  await act('attention');
+  await act('pad', { row: 1, column: 0 });
+  await act('pad', { row: 7, column: 1 });
+  assert.equal(session.frame().selectedId, null);
+  assert.equal(written.length, 1);
+  await act('pad', { row: 0, column: 0 });
+  await act('next');
+  assert.equal(session.frame().selectedId, 'second');
+  assert.deepEqual(unread(), [false, false]);
+  assert.equal(written.length, 2);
+  assert.match(written[0], /^[0-9a-f]{64}$/);
+  assert.deepEqual([...viewed], written);
+
+  const reopened = createSession(source, { viewed: new Set(written) });
+  await reopened.refresh();
+  assert.deepEqual(
+    reopened.frame().cells.map((cell) => cell.unread),
+    [false, false, false],
+  );
+  items = [items[0], items[1], { ...items[2], revision: '3' }];
+  await session.refresh();
+  assert.deepEqual(unread(), [false, true]);
+  await act('scroll', { delta: -1 });
+  assert.deepEqual(unread(), [false, false]);
+  assert.equal(written.length, 3);
+  items = [items[1]];
+  await session.refresh();
+  assert.equal(session.frame().canNext, false);
+});

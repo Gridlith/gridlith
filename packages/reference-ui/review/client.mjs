@@ -41,7 +41,7 @@ function render(frame) {
   const controls = $('controls');
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
-    button('Next question', { type: 'next' }),
+    button('Next question', { type: 'next' }, state.canNext === false),
     button('Previous bank', { type: 'bank', delta: -1 }, state.bank === 0),
     node('span', `Bank ${state.bank + 1} / ${state.banks}`),
     button('Next bank', { type: 'bank', delta: 1 }, state.bank + 1 >= state.banks),
@@ -61,6 +61,12 @@ function render(frame) {
       const item = items.find((i) => i.id === cell.id);
       const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
       pad.title = `${item.project} · ${item.title} · ${cell.status}`;
+      if (cell.attention === 'human') {
+        pad.dataset.attention = cell.unread ? 'unread' : 'read';
+        const label = cell.unread ? 'Unread question' : 'Read question';
+        pad.title += ` · ${label}`;
+        pad.setAttribute('aria-label', `${item.title}, ${label}`);
+      }
       grid.append(pad);
     }
   const detail = $('detail');

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
-export function createSession(source, { openLink, changed = () => {} }) {
+export function createSession(
+  source,
+  { openLink, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+) {
   let records = [],
     selectedId = null,
     pending = null,
@@ -30,6 +33,19 @@ export function createSession(source, { openLink, changed = () => {} }) {
   }
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
+  const viewKey = (item) =>
+    createHash('sha256')
+      .update(JSON.stringify([item.id, item.revision]))
+      .digest('hex');
+  function markViewed(item) {
+    if (!item?.options.length || selected()?.revision !== item.revision || selectedId !== item.id) return;
+    if (!layout().cells.some((cell) => cell.id === item.id)) return;
+    const key = viewKey(item);
+    if (!viewed.has(key)) {
+      viewed.add(key);
+      onViewed(key);
+    }
+  }
   function select(id) {
     selectedId = id;
     pending = null;
@@ -57,6 +73,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
             id: item.id,
             status: item.status || 'review',
             attention: item.options.length ? 'human' : 'none',
+            unread: !!item.options.length && !viewed.has(viewKey(item)),
           },
         ];
       }),
@@ -82,6 +99,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
       bank,
       page,
       grid.cells,
+      items.map((item) => item.revision),
       selectedId,
       identity(selected()),
       optionPage,
@@ -90,6 +108,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
     ]);
     return {
       ...grid,
+      canNext: records.some((item) => item.options.length > 0),
       items,
       selectedId,
       scroll,
@@ -164,10 +183,14 @@ export function createSession(source, { openLink, changed = () => {} }) {
     switch (event.type) {
       case 'pad': {
         const cell = layout().cells.find((c) => c.column === event.column && c.row === event.row);
-        if (cell) select(cell.id);
+        if (cell) {
+          select(cell.id);
+          markViewed(selected());
+        }
         break;
       }
       case 'scroll': {
+        if (delta) markViewed(item);
         const length =
           (item ? item.title.length + 2 + item.text.length : 0) +
           (pending ? `\nSelected answer: ${pending.label}`.length : 0);
@@ -199,6 +222,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
               .findIndex((r) => r.id === next.id) / 8,
           );
           select(next.id);
+          markViewed(next);
         }
         break;
       }
@@ -212,6 +236,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
         if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6) return;
         const opt = item?.options[optionPage * 6 + event.index];
         if (opt && pending?.optionId !== opt.id) {
+          markViewed(item);
           scroll = 0;
           pending = {
             id: item.id,
@@ -229,7 +254,10 @@ export function createSession(source, { openLink, changed = () => {} }) {
         break;
       case 'focus':
       case 'docs':
-        if (item) await openLink(item, event.type);
+        if (item) {
+          await openLink(item, event.type);
+          if (event.type === 'focus' && item.sourceUrl) markViewed(item);
+        }
         break;
       case 'confirm': {
         if (!item || !pending || event.nonce !== pending.nonce) return;

@@ -62,6 +62,22 @@ aside {
   min-height: 3.2rem;
   padding: 0.25rem;
 }
+#grid button[data-attention] {
+  background-color: #883c41;
+}
+#grid button[data-attention="unread"]::before {
+  content: "● ";
+}
+@media (prefers-reduced-motion: no-preference) {
+  #grid button[data-attention="unread"] {
+    animation: unread-question 1.8s ease-in-out infinite;
+  }
+}
+@keyframes unread-question {
+  50% {
+    background-color: #4b2429;
+  }
+}
 #grid span {
   background: #20242c;
   border-radius: 0.25rem;
