@@ -38,7 +38,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     }
     switch (cc) {
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
-        case 27: return [item[@"canDocs"] boolValue] ? 122 : 0;
+        case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
         case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
         case 45: return [frame[@"bank"] integerValue]+1 < [frame[@"banks"] integerValue] ? 127 : 0;
         case 46: return [frame[@"page"] integerValue] > 0 ? 127 : 0;
@@ -46,7 +46,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         case 62: return page > 0 ? 127 : 0;
         case 63: return (page+1)*6 < options.count ? 127 : 0;
         case 102: return [frame[@"attentionOnly"] boolValue] ? 126 : 123;
-        case 103: return [frame[@"canNext"] boolValue] ? 122 : 0;
+        case 27: return [frame[@"canNext"] boolValue] ? 122 : 0;
         case 109: return stringField(pending[@"nonce"]).length ? 126 : 0;
         default: return 0;
     }
@@ -80,9 +80,9 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     } else {
         switch (key) {
             case 26: out[@"type"] = @"focus"; break;
-            case 27: out[@"type"] = @"docs"; break;
+            case 103: out[@"type"] = @"docs"; break;
             case 102: out[@"type"] = @"attention"; break;
-            case 103: out[@"type"] = @"next"; break;
+            case 27: out[@"type"] = @"next"; break;
             case 44: case 45: out[@"type"] = @"bank"; out[@"delta"] = @(key==44 ? -1 : 1); break;
             case 46: case 47: out[@"type"] = @"page"; out[@"delta"] = @(key==46 ? -1 : 1); break;
             case 62: case 63: out[@"type"] = @"options"; out[@"delta"] = @(key==62 ? -1 : 1); break;

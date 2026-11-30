@@ -102,7 +102,12 @@ int main(void) {
         NSDictionary *confirm=actionFor(frame,maximum,0xb0,109,127);
         assert([confirm[@"nonce"] isEqual:@"one-use"] && [confirm[@"frameKey"] isEqual:@"v1"]);
         assert(!actionFor(frame,maximum,0xb0,109,0));
-        assert([actionFor(frame,maximum,0xb0,27,127)[@"type"] isEqual:@"docs"]);
+        assert([actionFor(frame,maximum,0xb0,103,127)[@"type"] isEqual:@"docs"]);
+        frame[@"canNext"]=@YES;
+        assert([actionFor(frame,maximum,0xb0,27,127)[@"type"] isEqual:@"next"]);
+        frame[@"canNext"]=@NO;
+        assert(!buttonColor(frame,27) && !actionFor(frame,maximum,0xb0,27,127));
+        assert(buttonColor(frame,103));
         assert([actionFor(frame,maximum,0xb0,26,127)[@"type"] isEqual:@"focus"]);
         puts("Push 2 frame, bulk transfer and action mapping passed.");
     }

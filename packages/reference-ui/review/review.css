@@ -69,8 +69,8 @@ aside {
   background-color: var(--attention-bright);
 }
 #grid button[data-attention][data-priority="regular"] {
-  --attention-bright: color-mix(in srgb, #883c41 70%, black);
-  --attention-low: color-mix(in srgb, #4b2429 70%, black);
+  --attention-bright: color-mix(in srgb, #883c41 85%, black);
+  --attention-low: color-mix(in srgb, #4b2429 85%, black);
   --blink-period: 3.6s;
 }
 #grid button[data-attention="unread"]::before {
@@ -141,7 +141,7 @@ main {
   --running: #235d95;
   --done: #21633e;
   --high: #883c41;
-  --regular: color-mix(in srgb, var(--high) 70%, black);
+  --regular: color-mix(in srgb, var(--high) 85%, black);
   --review: #586371;
   --other: #333d49;
 }

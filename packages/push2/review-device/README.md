@@ -9,8 +9,8 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
 | Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                 |
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.     |
-| Last two buttons below the display  | Focus the selected source on the Mac or open its associated document.                     |
-| First two buttons above the display | Filter for attention or select the next request.                                          |
+| Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).               |
+| First two buttons above the display | Filter for attention (first) or open the selected document (second).                      |
 | Last button above the display       | Confirm the displayed answer.                                                             |
 | Arrow keys                          | Navigate project banks horizontally and task pages vertically.                            |
 

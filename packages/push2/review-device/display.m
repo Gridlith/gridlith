@@ -61,7 +61,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     bar(ctx,0,Height,0.025,0.04,0.06);
     NSDictionary *item = selectedItem(frame);
     NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", @"Next request", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *position = [NSString stringWithFormat:@"%@  ·  Bank %ld/%ld  ·  Page %ld/%ld",
@@ -107,7 +107,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     for (NSUInteger slot=0;slot<8;slot++) {
         NSString *label = @"";
         if (slot == 6) label = [item[@"canFocus"] boolValue] ? @"Focus" : @"";
-        else if (slot == 7) label = [item[@"canDocs"] boolValue] ? @"Docs" : @"";
+        else if (slot == 7) label = [frame[@"canNext"] boolValue] ? @"Next request" : @"";
         else if (base+slot < options.count) {
             NSDictionary *option = options[base+slot];
             label = stringField(option[@"label"]);
