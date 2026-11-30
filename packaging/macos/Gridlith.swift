@@ -98,7 +98,10 @@ enum Vault {
 
 final class Launcher: NSObject, NSApplicationDelegate {
     let status = NSTextField(wrappingLabelWithString: "Starting…")
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 510),
+    let deviceMessage = NSTextField(wrappingLabelWithString: "")
+    lazy var deviceButton = button("Connect Push 2", #selector(toggleDevice))
+    lazy var deviceMenuItem = NSMenuItem(title: deviceButton.title, action: #selector(toggleDevice), keyEquivalent: "")
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 550),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     let origin = NSTextField(string: "http://127.0.0.1:3100")
     let company = NSTextField()
@@ -129,8 +132,11 @@ final class Launcher: NSObject, NSApplicationDelegate {
         heading.font = .boldSystemFont(ofSize: 23)
         body.addArrangedSubview(heading)
         body.addArrangedSubview(status)
+        deviceMessage.preferredMaxLayoutWidth = 490
+        deviceMessage.widthAnchor.constraint(equalToConstant: 490).isActive = true
+        body.addArrangedSubview(deviceMessage)
         let controls = NSStackView(views: [button("Open matrix", #selector(openMatrix)),
-            button("Release / reconnect Push", #selector(toggleDevice)), button("Use demo", #selector(demo))])
+            deviceButton, button("Use demo", #selector(demo))])
         body.addArrangedSubview(controls)
         let fields: [(String,NSTextField)] = [("Paperclip origin",origin),("Company ID",company),
             ("Project ID",project),("Issue ID",issue),("Viewer user ID",viewer),("Project document URL",document),("Viewer key",key)]
@@ -160,12 +166,15 @@ final class Launcher: NSObject, NSApplicationDelegate {
         menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menuItem.button?.title = "Gridlith"
         let menu = NSMenu()
+        menu.autoenablesItems = false
         for (title, action) in [("Open matrix",#selector(openMatrix)),("Settings",#selector(show)),
-                                ("Release / reconnect Push",#selector(toggleDevice)),
                                 ("Quit Gridlith",#selector(NSApplication.terminate(_:)))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = title == "Quit Gridlith" ? NSApp : self
         }
+        deviceMenuItem.target = self
+        menu.insertItem(deviceMenuItem, at: 2)
+        updateDevice(state: nil, message: "")
         menuItem.menu = menu
         if let data = try? Data(contentsOf: Settings.file),
            let s = try? JSONDecoder().decode(Settings.self, from: data) {
@@ -240,6 +249,26 @@ final class Launcher: NSObject, NSApplicationDelegate {
         } else { launch() }
     }
 
+    func updateDevice(state: String?, message: String) {
+        let action: String
+        switch state {
+        case "connected": action = "Release Push 2"
+        case "waiting": action = "Stop looking for Push 2"
+        case "error": action = "Retry Push 2"
+        case "released": action = "Connect Push 2"
+        default:
+            deviceMessage.stringValue = message
+            deviceButton.isEnabled = false
+            deviceMenuItem.isEnabled = false
+            return
+        }
+        deviceMessage.stringValue = message
+        deviceButton.title = action
+        deviceMenuItem.title = action
+        deviceButton.isEnabled = true
+        deviceMenuItem.isEnabled = true
+    }
+
     @objc func toggleDevice() {
         guard let p = host, p.isRunning, pairingRequests >= 0 else { return }
         kill(p.processIdentifier, SIGUSR2)
@@ -266,10 +295,12 @@ final class Launcher: NSObject, NSApplicationDelegate {
         proc.standardInput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         pairingRequests = -1
+        updateDevice(state: nil, message: "")
         status.stringValue = "Starting " + (settings == nil ? "demo…" : "Paperclip project…")
         proc.terminationHandler = { p in DispatchQueue.main.async {
             guard self.host === p else { return }
             self.host = nil
+            self.updateDevice(state: nil, message: "")
             if self.exiting { NSApp.reply(toApplicationShouldTerminate: true); return }
             self.status.stringValue = "Session stopped (\(p.terminationStatus)). Check source settings or select Use demo."
             let launch = self.nextStart
@@ -306,7 +337,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.open(address)
         }
         if let message = object["deviceStatus"] as? String {
-            status.stringValue = String(message.prefix(160))
+            updateDevice(state: object["deviceState"] as? String, message: message)
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
