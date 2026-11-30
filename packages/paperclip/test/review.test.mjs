@@ -69,6 +69,7 @@ function fixture() {
         resolvedAt: '2025-01-02T00:15:00Z',
         result: { version: 1, answers },
       });
+      if (state.conflict) return new Response(null, { status: 409 });
       if (state.lost) throw new Error('Connection closed');
       return Response.json(row);
     },
@@ -136,6 +137,15 @@ test('lost POST response can be confirmed from the original server receipt witho
   });
   state.me.userId = 'different';
   await assert.rejects(source.readReceipt(intent));
+  assert.equal(state.posts, 1);
+});
+test('a conflicting submission reconciles the matching receipt without resending', async () => {
+  const { source, state } = fixture();
+  const [card] = await source.list();
+  const intent = { id: card.id, revision: card.revision, optionId: 'one', confirmed: true };
+  state.conflict = true;
+  await assert.rejects(source.answer(intent), { code: 'ANSWER_OUTCOME_UNKNOWN' });
+  assert.equal((await source.readReceipt(intent)).optionId, 'one');
   assert.equal(state.posts, 1);
 });
 test('leaves multi-select, multi-question and text-only forms in the source app', async () => {

@@ -82,7 +82,7 @@ export function createReviewSource(config) {
         cache: 'no-store',
         signal: AbortSignal.timeout(10000),
       });
-      if (body && [400, 401, 403, 404, 409, 422].includes(response.status)) {
+      if (body && [400, 401, 403, 404, 422].includes(response.status)) {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(new Error('Paperclip declined the answer.'), { code: 'ANSWER_REJECTED' });
       }
