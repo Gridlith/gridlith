@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promises';
 import { createReplica, startBridge } from '@gridlith/bridge';
 import { evaluateClosure, getEntities, getViewport, projectMatrix } from '@gridlith/core';
 import { ProviderAccessDenied, sourceLink } from '@gridlith/provider-sdk';
 import { createPaperclipProvider, REFERENCE_COMMIT } from '../dist/index.js';
+
+import { readPaperclipConfig, startPaperclipController } from '../host.mjs';
 
 const stamp = '2026-01-02T00:00:00.000Z',
   company = 'sample-team';
@@ -179,6 +182,16 @@ async function synthetic(t) {
     },
   };
 }
+async function connect(url) {
+  const socket = new WebSocket(url);
+  await once(socket, 'open');
+  return socket;
+}
+async function exchange(socket, frame) {
+  const result = once(socket, 'message');
+  socket.send(JSON.stringify(frame));
+  return JSON.parse((await result)[0].data);
+}
 test('synthetic source drives scoped SDK, paired bridge and matrix over real sockets', async (t) => {
   const mock = await synthetic(t);
   let now = 10;
@@ -256,17 +269,7 @@ test('synthetic source drives scoped SDK, paired bridge and matrix over real soc
     },
   });
   t.after(() => bridge.close());
-  async function connect() {
-    const socket = new WebSocket(bridge.url);
-    await once(socket, 'open');
-    return socket;
-  }
-  async function exchange(socket, frame) {
-    const result = once(socket, 'message');
-    socket.send(JSON.stringify(frame));
-    return JSON.parse((await result)[0].data);
-  }
-  const initial = await connect(),
+  const initial = await connect(bridge.url),
     paired = await exchange(initial, { v: 1, op: 'pair', code: bridge.issuePairingCode() });
   const view = { v: 1, op: 'view', bank: 0, page: 0, selectedId: 'task-a' };
   const first = await exchange(initial, view);
@@ -280,7 +283,7 @@ test('synthetic source drives scoped SDK, paired bridge and matrix over real soc
   const closed = once(initial, 'close');
   initial.close();
   await closed;
-  const reconnect = await connect();
+  const reconnect = await connect(bridge.url);
   assert.equal((await exchange(reconnect, { v: 1, op: 'resume', token: paired.token })).op, 'resumed');
   now++;
   await replica.sync();
@@ -398,4 +401,99 @@ test('foreign data, missing scopes, malformed pages and cursor loops cannot repl
       assert.match(adapter.deepLink('task', 'task-a'), /task-a$/);
     }
   }
+});
+
+for (const [snapshotMs, withinBudget] of [
+  [10000, true],
+  [13000, false],
+]) {
+  test(`controller reconciliation taking ${8000 + snapshotMs}ms ${withinBudget ? 'succeeds' : 'times out'}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const latency = new Map([
+      ['/api/health', 8000],
+      [`/api/companies/${company}/projects`, snapshotMs],
+    ]);
+    const options = config(fakeOrigin, {
+      fetch: async (url, { signal }) => {
+        const ms = latency.get(url.pathname);
+        if (ms !== undefined) {
+          latency.delete(url.pathname);
+          await nextTurn();
+          t.mock.timers.tick(ms);
+        }
+        signal.throwIfAborted();
+        return json(fixtureReply(url));
+      },
+    });
+    const starting = startPaperclipController(options);
+    if (withinBudget) {
+      const host = await starting;
+      await host.close();
+    } else {
+      await assert.rejects(starting, /interrupted/);
+    }
+    assert.equal(latency.size, 0);
+  });
+}
+
+test('controller hides stale or denied source data, recovers and expires the paired session', async (t) => {
+  const source = await synthetic(t);
+  let now = 10;
+  const options = config(source.origin, { token: () => 'synthetic-reader' });
+  source.fail(403);
+  await assert.rejects(startPaperclipController(options), ProviderAccessDenied);
+  source.fail(0);
+  const host = await startPaperclipController(options, { now: () => now, pollMs: 100 });
+  t.after(() => host.close());
+  const socket = await connect(host.url);
+  t.after(() => socket.close());
+  assert.equal((await exchange(socket, { v: 1, op: 'pair', code: host.issuePairingCode() })).op, 'paired');
+  const view = { v: 1, op: 'view', bank: 0, page: 0, selectedId: null };
+  async function observe(freshness) {
+    for (let i = 0; i < 50; i++) {
+      const frame = await exchange(socket, view);
+      if (frame.freshness === freshness) return frame;
+      await delay(60);
+    }
+    assert.fail(`Controller did not report ${freshness}`);
+  }
+  const initial = await observe('fresh');
+  assert.equal(initial.cells[0].taskId, 'task-a');
+  assert.doesNotMatch(JSON.stringify(initial), /synthetic-reader|must-stay-out/);
+  source.fail(503);
+  assert.deepEqual((await observe('disconnected')).cells, []);
+  source.fail(403);
+  assert.deepEqual((await observe('unseen')).cells, []);
+  now++;
+  source.fail(0);
+  assert.deepEqual((await observe('fresh')).cells, initial.cells);
+  source.fail(503);
+  now += 16000;
+  const expired = await exchange(socket, view);
+  assert.ok(['stale', 'disconnected'].includes(expired.freshness));
+  assert.deepEqual(expired.cells, []);
+  now += 15 * 60000;
+  const ended = once(socket, 'close');
+  socket.send(JSON.stringify(view));
+  assert.equal((await ended)[0].code, 1008);
+  await Promise.all([host.close(), host.close()]);
+});
+
+test('host config trusts only the selected origin and an explicit anonymous loopback', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'paperclip-config-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'config.json');
+  async function load(origin, extra) {
+    await writeFile(
+      path,
+      JSON.stringify({ ...config(origin), allowedOrigins: ['https://elsewhere.invalid'], ...extra }),
+    );
+    return readPaperclipConfig(path);
+  }
+  const local = 'http://127.0.0.1:3100';
+  assert.equal(typeof (await load(local, {})).token, 'function');
+  const anon = await load(local, { anonymousLoopback: true, token: 'ignored-config-value' });
+  assert.equal(anon.token, undefined);
+  assert.deepEqual(anon.allowedOrigins, [local]);
+  assert.equal(typeof (await load('https://service.invalid', { anonymousLoopback: true })).token, 'function');
 });

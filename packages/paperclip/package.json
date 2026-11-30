@@ -17,10 +17,13 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./host": "./host.mjs"
   },
   "files": [
     "dist",
+    "host.mjs",
+    "controller-cli.mjs",
     "README.md",
     "LICENSE",
     "NOTICE"
@@ -31,11 +34,14 @@
     "prepack": "node ../../scripts/package-notices.mjs"
   },
   "dependencies": {
+    "@gridlith/bridge": "workspace:*",
     "@gridlith/core": "workspace:*",
     "@gridlith/provider-sdk": "workspace:*"
   },
   "devDependencies": {
-    "@gridlith/bridge": "workspace:*",
     "@types/node": "22.20.5"
+  },
+  "bin": {
+    "gridlith-paperclip-controller": "./controller-cli.mjs"
   }
 }

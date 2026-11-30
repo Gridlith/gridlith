@@ -5,9 +5,9 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { createReplica, createSessionProjector, startBridge } from '@gridlith/bridge';
-import { getViewport, projectMatrix, selectAt } from '@gridlith/core';
+import { getViewport, initialState, projectMatrix, reduce, selectAt } from '@gridlith/core';
 import { createPaperclipProvider, REFERENCE_COMMIT } from '@gridlith/paperclip';
+import { startPaperclipController } from '@gridlith/paperclip/host';
 import { connectSurface } from '@gridlith/push2/client.mjs';
 import { noteFor, terminalView } from '@gridlith/push2/surface.mjs';
 
@@ -55,7 +55,7 @@ test('packed Paperclip, bridge, browser projection and Push simulator agree on o
     return new Promise((resolve) => source.close(resolve));
   });
   const origin = `http://127.0.0.1:${source.address().port}`;
-  const provider = createPaperclipProvider({
+  const config = {
     origin,
     allowedOrigins: [origin],
     companyId,
@@ -72,18 +72,14 @@ test('packed Paperclip, bridge, browser projection and Push simulator agree on o
       },
     ],
     now: () => 100,
-  });
-  const replica = await createReplica({
-    provider,
-    scope: provider.scope,
-    principal: 'operator',
-    cacheDirectory: 'replica',
-    now: () => 100,
-  });
-  await replica.sync();
-  const bridge = await startBridge({ replica, project: createSessionProjector(() => 100) });
+  };
+  const provider = createPaperclipProvider(config);
+  const snapshot = await provider.snapshot({ signal: AbortSignal.timeout(5000), previousSequence: null });
+  const browser = getViewport(
+    projectMatrix(reduce(initialState(), snapshot), provider.scope, { nowMs: 100, ttlMs: 30000 }),
+  );
+  const bridge = await startPaperclipController(config, { now: config.now });
   t.after(() => bridge.close());
-  const browser = getViewport(projectMatrix(replica.state, provider.scope, { nowMs: 100, ttlMs: 30000 }));
   assert.deepEqual(selectAt(browser, 0, 0), { scope: provider.scope, taskId });
   let frame;
   const client = connectSurface({
