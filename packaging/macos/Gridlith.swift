@@ -16,8 +16,12 @@ struct Settings: Codable {
         guard let u = URLComponents(string: origin), let name = u.host, !name.isEmpty,
               u.user == nil, u.password == nil, u.query == nil, u.fragment == nil,
               u.path.isEmpty, u.scheme == "https" || (u.scheme == "http" && ["127.0.0.1","[::1]"].contains(name)),
-              [companyId, projectId, issueId, userId].allSatisfy({ UUID(uuidString: $0) != nil }) else {
-            throw LauncherError.message("Enter a Paperclip origin and four valid UUIDs. Use HTTPS or literal loopback HTTP.")
+              ([companyId, projectId, issueId] + [companyPrefix, interactionId].compactMap { $0 }).allSatisfy({
+                  $0.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"#, options: .regularExpression) != nil
+              }),
+              !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, userId.utf16.count <= 256,
+              userId.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+            throw LauncherError.message("Enter a Paperclip origin and valid source identifiers. Use HTTPS or literal loopback HTTP.")
         }
         if let url = docsUrl {
             guard let d = URLComponents(string: url), d.scheme == "https", d.host != nil,
@@ -210,7 +214,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             populate(s)
             _ = try settings()
             status.stringValue = "Check the imported settings, then open the project."
-        } catch { status.stringValue = "Could not import project settings. Check the origin and four UUID fields." }
+        } catch { status.stringValue = "Could not import project settings. Check the origin and source identifiers." }
     }
 
     @objc func real() {
@@ -335,9 +339,25 @@ func provision(_ path: String) throws {
     UserDefaults.standard.set(true, forKey: "startPaperclip")
     UserDefaults.standard.synchronize()
 }
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--provision-local-profile" {
-    do { try provision(CommandLine.arguments[2]); print("Local project configured."); exit(0) }
-    catch { fputs("Could not provision the local project. Use Gridlith settings and Keychain.\n", stderr); exit(1) }
+if CommandLine.arguments.count == 3 {
+    let command = CommandLine.arguments[1], path = CommandLine.arguments[2]
+    if command == "--check-project-settings" || command == "--provision-local-profile" {
+        do {
+            if command == "--check-project-settings" {
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                try JSONDecoder().decode(Settings.self, from: data).validate()
+                print("Project settings are valid.")
+            } else {
+                try provision(path)
+                print("Local project configured.")
+            }
+            exit(0)
+        } catch {
+            let message = (error as? LauncherError)?.errorDescription ?? "Could not read or save project settings."
+            fputs(message + "\n", stderr)
+            exit(1)
+        }
+    }
 }
 
 let app = NSApplication.shared

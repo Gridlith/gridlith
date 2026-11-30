@@ -18,6 +18,11 @@ done
 test -s "$resources/licenses/Node-LICENSE"
 test -s "$resources/licenses/LICENSE"
 test -s "$resources/licenses/NOTICE"
+# Paperclip actor IDs are opaque. Exercise the same profile parser as the launcher.
+cat > "$scratch/sample.json" <<'JSON'
+{"origin":"http://127.0.0.1:3100","companyId":"example-company","projectId":"example-project","issueId":"example-issue","userId":"exampleOperator123","interactionId":"question-1","companyPrefix":"EX"}
+JSON
+"$app/Contents/MacOS/Gridlith" --check-project-settings "$scratch/sample.json"
 mkdir -m 700 "$scratch/home"
 # Exercise the packaged host with an empty home, no provider credential and no device.
 python3 - "$resources" "$scratch/home" <<'PY'
