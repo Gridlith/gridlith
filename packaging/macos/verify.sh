@@ -23,6 +23,13 @@ cat > "$scratch/sample.json" <<'JSON'
 {"origin":"http://127.0.0.1:3100","companyId":"example-company","projectId":"example-project","issueId":"example-issue","userId":"exampleOperator123","interactionId":"question-1","companyPrefix":"EX"}
 JSON
 "$app/Contents/MacOS/Gridlith" --check-project-settings "$scratch/sample.json"
+sed 's/127\.0\.0\.1/\[::1\]/' "$scratch/sample.json" > "$scratch/ipv6.json"
+"$app/Contents/MacOS/Gridlith" --check-project-settings "$scratch/ipv6.json"
+sed 's/127\.0\.0\.1/\[::2\]/' "$scratch/sample.json" > "$scratch/nonlocal.json"
+if "$app/Contents/MacOS/Gridlith" --check-project-settings "$scratch/nonlocal.json" >/dev/null 2>&1; then
+  echo 'Unexpected acceptance of non-loopback HTTP settings' >&2
+  exit 1
+fi
 mkdir -m 700 "$scratch/home"
 # Exercise the packaged host with an empty home, no provider credential and no device.
 python3 - "$resources" "$scratch/home" <<'PY'

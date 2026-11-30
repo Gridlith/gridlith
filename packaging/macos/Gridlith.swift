@@ -2,6 +2,11 @@
 import AppKit
 import Security
 
+// URLComponents can expose an IPv6 literal with or without URI brackets.
+func isLoopbackHost(_ host: String) -> Bool {
+    host == "127.0.0.1" || host == "[::1]" || host == "::1"
+}
+
 struct Settings: Codable {
     let origin: String
     let companyId: String
@@ -15,7 +20,7 @@ struct Settings: Codable {
     func validate() throws {
         guard let u = URLComponents(string: origin), let name = u.host, !name.isEmpty,
               u.user == nil, u.password == nil, u.query == nil, u.fragment == nil,
-              u.path.isEmpty, u.scheme == "https" || (u.scheme == "http" && ["127.0.0.1","[::1]"].contains(name)),
+              u.path.isEmpty, u.scheme == "https" || (u.scheme == "http" && isLoopbackHost(name)),
               ([companyId, projectId, issueId] + [companyPrefix, interactionId].compactMap { $0 }).allSatisfy({
                   $0.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"#, options: .regularExpression) != nil
               }),
@@ -328,7 +333,7 @@ func provision(_ path: String) throws {
     }
     let settings = try JSONDecoder().decode(Settings.self, from: data)
     try settings.validate()
-    guard let host = URLComponents(string: settings.origin)?.host, ["127.0.0.1","[::1]"].contains(host),
+    guard let host = URLComponents(string: settings.origin)?.host, isLoopbackHost(host),
           let object = try JSONSerialization.jsonObject(with: data) as? [String:Any],
           let token = object["token"] as? String, !token.isEmpty else {
         throw LauncherError.message("Local provisioning requires a loopback origin and viewer key.")
