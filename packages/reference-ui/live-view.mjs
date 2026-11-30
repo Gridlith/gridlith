@@ -28,6 +28,7 @@ export function connectLiveView({
   credential,
   path = '/session/snapshot',
   source = 'Paperclip',
+  interactionRoot = document,
 }) {
   let code = credential ? undefined : pairingCode();
   let token = credential,
@@ -100,11 +101,15 @@ export function connectLiveView({
     void refresh();
   }
   function checkAge(event) {
-    if (validUntil && Date.now() >= validUntil) {
-      event?.preventDefault();
-      event?.stopImmediatePropagation();
-      expireView();
+    if (!validUntil || (!document.hidden && Date.now() < validUntil)) return;
+    if (event.composedPath().includes(interactionRoot)) {
+      event.preventDefault();
+      // Other sources on this document must still get their own expiry checks.
+      if (interactionRoot === document) event.stopImmediatePropagation();
+      else event.stopPropagation();
     }
+    if (document.hidden) conceal();
+    else expireView();
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) conceal();
@@ -114,7 +119,8 @@ export function connectLiveView({
   addEventListener('pageshow', (event) => {
     if (event.persisted) void refresh();
   });
-  for (const event of ['pointerdown', 'keydown', 'click']) document.addEventListener(event, checkAge, true);
+  for (const event of ['pointerdown', 'keydown', 'click', 'change'])
+    document.addEventListener(event, checkAge, true);
   void refresh();
   return refresh;
 }

@@ -64,6 +64,7 @@ function install({ id, label, kind }, credential) {
     credential,
     path: `/session/source/${id}`,
     source: providerName,
+    interactionRoot: section,
     show(snapshot, _origin, data) {
       if (kind === 'paradev') {
         if (typeof data.workspaceName !== 'string' || !data.workspaceName.trim()) throw new Error();
