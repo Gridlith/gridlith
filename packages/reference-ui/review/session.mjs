@@ -116,8 +116,13 @@ export function createSession(source, { openLink, changed = () => {} }) {
             if (verified) accepted(unresolved, verified);
             else recoveryMessage = 'The question is still open. Review it again before confirming.';
             unresolved = null;
-          } catch {
-            recoveryMessage = 'Previous answer unverified. Check its source; no answer will be resent.';
+          } catch (error) {
+            if (error?.code === 'ANSWER_NO_LONGER_CURRENT') {
+              unresolved = null;
+              recoveryMessage = 'The original question changed or closed without a matching receipt.';
+            } else {
+              recoveryMessage = 'Previous answer unverified. Check its source; no answer will be resent.';
+            }
           }
         }
         const before = identity(selected());
@@ -232,6 +237,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
         changed();
         try {
           await refresh();
+          if (unresolved) break;
           if (identity(selected()) !== fingerprint) {
             notice = 'Question changed. Review it again.';
             break;
@@ -244,10 +250,12 @@ export function createSession(source, { openLink, changed = () => {} }) {
           });
           accepted(intent, recorded);
           await refresh();
-        } catch {
-          if (source.readReceipt) unresolved = intent;
+        } catch (error) {
+          const uncertain = error?.code === 'ANSWER_OUTCOME_UNKNOWN';
+          if (uncertain && source.readReceipt) unresolved = intent;
           await refresh();
-          if (!source.readReceipt)
+          if (!uncertain) notice = 'Answer not submitted. Review the current question and your access.';
+          else if (!source.readReceipt)
             notice = 'Submission could not be confirmed. Check the source before trying again.';
         } finally {
           submitting = false;

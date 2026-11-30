@@ -128,10 +128,12 @@ test('lost POST response can be confirmed from the original server receipt witho
   assert.equal(await source.readReceipt(intent), null);
   assert.equal(state.posts, 0);
   state.lost = true;
-  await assert.rejects(source.answer(intent));
+  await assert.rejects(source.answer(intent), { code: 'ANSWER_OUTCOME_UNKNOWN' });
   assert.equal((await source.readReceipt(intent)).optionId, 'two');
   await assert.rejects(source.readReceipt({ ...intent, optionId: 'one' }));
-  await assert.rejects(source.readReceipt({ ...intent, revision: 'outdated' }));
+  await assert.rejects(source.readReceipt({ ...intent, revision: 'outdated' }), {
+    code: 'ANSWER_NO_LONGER_CURRENT',
+  });
   state.me.userId = 'different';
   await assert.rejects(source.readReceipt(intent));
   assert.equal(state.posts, 1);

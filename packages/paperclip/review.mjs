@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
 
-function requireValue(ok, message) {
-  if (!ok) throw new Error(message);
+function requireValue(ok, message, code) {
+  if (!ok) throw Object.assign(new Error(message), code ? { code } : {});
 }
 function pathId(value) {
   requireValue(
@@ -82,6 +82,10 @@ export function createReviewSource(config) {
         cache: 'no-store',
         signal: AbortSignal.timeout(10000),
       });
+      if (body && [400, 401, 403, 404, 409, 422].includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(new Error('Paperclip declined the answer.'), { code: 'ANSWER_REJECTED' });
+      }
       return readJSON(response);
     };
     const me = await request('/api/cli-auth/me');
@@ -200,6 +204,7 @@ export function createReviewSource(config) {
         typeof row.resolvedAt === 'string' &&
         Number.isFinite(Date.parse(row.resolvedAt)),
       'The requested answer was not verified by Paperclip.',
+      'ANSWER_NO_LONGER_CURRENT',
     );
     return { id, revision, optionId, status: 'accepted', receiptId: row.id, acceptedAt: row.resolvedAt };
   }
@@ -210,6 +215,7 @@ export function createReviewSource(config) {
     requireValue(
       item && item.revision === revision && item.options.some((o) => o.id === optionId),
       'The reviewed question or choice changed.',
+      'ANSWER_NO_LONGER_CURRENT',
     );
     const questionId = current.payload.questions[0].id;
     if (current.status === 'answered')
@@ -217,6 +223,7 @@ export function createReviewSource(config) {
     requireValue(
       current.status === 'pending' && !['done', 'cancelled', 'canceled'].includes(task.status),
       'This question is no longer pending.',
+      'ANSWER_NO_LONGER_CURRENT',
     );
     return { accepted: null, request, questionId };
   }
@@ -239,10 +246,17 @@ export function createReviewSource(config) {
       if (accepted) return accepted;
       // Paperclip writes under a pending-state guard and atomically queues delivery.
       // Never automatically repeat a POST. A retry re-reads the authoritative result.
-      const result = await request(`${base}/interactions/${id}/respond`, {
-        answers: [{ questionId, optionIds: [optionId] }],
-      });
-      return receipt(result, id, revision, optionId, questionId);
+      try {
+        const result = await request(`${base}/interactions/${id}/respond`, {
+          answers: [{ questionId, optionIds: [optionId] }],
+        });
+        return receipt(result, id, revision, optionId, questionId);
+      } catch (error) {
+        if (error?.code === 'ANSWER_REJECTED') throw error;
+        throw Object.assign(new Error('Paperclip submission outcome is unknown.'), {
+          code: 'ANSWER_OUTCOME_UNKNOWN',
+        });
+      }
     },
   };
 }

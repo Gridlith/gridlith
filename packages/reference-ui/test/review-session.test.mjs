@@ -53,7 +53,7 @@ test('lost successful reply is reconciled with a read-only receipt after reconne
     answer: async () => {
       writes++;
       reachable = false;
-      throw Error('reply lost');
+      throw Object.assign(Error('reply lost'), { code: 'ANSWER_OUTCOME_UNKNOWN' });
     },
     readReceipt: async (intent) => {
       assert.equal(intent.optionId, 'one');
@@ -70,4 +70,49 @@ test('lost successful reply is reconciled with a read-only receipt after reconne
   await s.refresh();
   assert.equal(s.frame().receipt.receiptId, 'r');
   assert.equal(writes, 1);
+});
+
+test('definitive failures do not latch recovery or overwrite a later recorded answer', async () => {
+  for (const lostBeforeChange of [false, true]) {
+    let writes = 0,
+      reads = 0,
+      revision = '1';
+    const question = { id: 'q', title: 'Pick', text: 'Choose', options: [{ id: 'one', label: 'One' }] };
+    const session = createSession(
+      {
+        list: async () => [{ ...question, revision }],
+        answer: async () => {
+          writes++;
+          if (writes === 1) {
+            revision = '2';
+            throw Object.assign(Error('changed'), {
+              code: lostBeforeChange ? 'ANSWER_OUTCOME_UNKNOWN' : 'ANSWER_NO_LONGER_CURRENT',
+            });
+          }
+          return { receiptId: 'new' };
+        },
+        readReceipt: async () => {
+          reads++;
+          throw Object.assign(Error('changed'), { code: 'ANSWER_NO_LONGER_CURRENT' });
+        },
+      },
+      {},
+    );
+    await session.refresh();
+    async function confirm() {
+      await session.act({ type: 'option', index: 0, frameKey: session.frame().frameKey });
+      await session.act({
+        type: 'confirm',
+        nonce: session.frame().pending.nonce,
+        frameKey: session.frame().frameKey,
+      });
+    }
+    await confirm();
+    await confirm();
+    await session.refresh();
+    assert.equal(reads, lostBeforeChange ? 1 : 0);
+    assert.equal(writes, 2);
+    assert.equal(session.frame().receipt.receiptId, 'new');
+    assert.doesNotMatch(session.frame().notice, /unverified|resent/i);
+  }
 });
