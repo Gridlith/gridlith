@@ -12,7 +12,7 @@ const packages = {
   'provider-sdk': outputs(['index']),
   bridge: outputs(['demo', 'index', 'replica', 'server', 'viewport']),
   paperclip: outputs(['client', 'index', 'mapping']),
-  push2: ['cli.mjs', 'client.mjs', 'coremidi.c', 'midi.mjs', 'surface.mjs'],
+  push2: ['cli.mjs', 'client.mjs', 'coremidi.c', 'midi-input.h', 'midi.mjs', 'surface.mjs'],
 };
 
 /** Exercise the distributable artifacts in a second consumer, independent of the core-only consumer. */
