@@ -12,6 +12,7 @@ const packages = {
   'provider-sdk': outputs(['index']),
   bridge: outputs(['demo', 'index', 'replica', 'server', 'viewport']),
   paperclip: ['host.mjs', 'controller-cli.mjs', ...outputs(['client', 'index', 'mapping'])],
+  paradev: ['cli.mjs', ...outputs(['index'])],
   push2: ['cli.mjs', 'client.mjs', 'coremidi.c', 'midi-input.h', 'midi.mjs', 'surface.mjs'],
 };
 
@@ -85,6 +86,11 @@ export function exerciseStandalone(root, staging, coreArchive, cleanEnv) {
       assert.deepEqual(readFileSync(join(dir, notice)), readFileSync(join(root, notice)));
   }
   execFileSync(join(consumer, 'node_modules/.bin/gridlith-push2'), ['--help'], {
+    cwd: consumer,
+    env,
+    stdio: 'inherit',
+  });
+  execFileSync(join(consumer, 'node_modules/.bin/gridlith-paradev'), ['--help'], {
     cwd: consumer,
     env,
     stdio: 'inherit',
