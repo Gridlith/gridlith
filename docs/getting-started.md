@@ -2,6 +2,10 @@
 
 Use the session matrix to find work that needs your attention and inspect its evidence. The standalone demo opens a fictional studio with ten projects and 100 tasks. You need Git, a terminal and a web browser. The demo runs on your computer without an account, provider credentials or a hardware controller.
 
+## Review questions from the Apple Silicon app
+
+Open the locally built Gridlith installer, then open **Gridlith** from Applications. Choose the demo for practice or configure your Paperclip viewer and the issue containing a question addressed to you. The app opens a paired Session matrix and connects the Push 2 User port and display. Both surfaces show the same selected task. Select an option to preview it, then confirm the answer or cancel. Turn the first encoder to scroll. The Focus and Docs actions open the selected source or configured project document on your Mac. [Installer and source settings](../packaging/macos/README.md) · [Device controls](../packages/push2/review-device/README.md)
+
 ## Start the app
 
 If you already have Gridlith checked out, open a terminal in that repository. To create a new checkout, clone the repository and enter it.
