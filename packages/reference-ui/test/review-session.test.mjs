@@ -242,3 +242,93 @@ test('priority applies to unread and viewed questions and an explicit block outr
   await session.refresh();
   assert.equal(cell().priority, 'regular');
 });
+
+test('project rows compact after a confirmed completion without moving the selected intent', async () => {
+  const tasks = Array.from({ length: 10 }, (_, i) => ({
+    id: `issue-${i}`,
+    projectId: 'one',
+    title: `Review ${i}`,
+    text: 'Choose',
+    revision: '1',
+    options: [{ id: 'yes', label: 'Yes' }],
+  }));
+  const other = { ...tasks[0], id: 'other', projectId: 'two' };
+  let items = [...tasks, other],
+    completedIds = [],
+    failed = false;
+  const source = {
+    listSnapshot: async () => {
+      if (failed) throw Error('unavailable');
+      return {
+        items,
+        completedIds,
+        projects: [
+          { id: 'one', name: 'PRs' },
+          { id: 'two', name: 'Build' },
+        ],
+      };
+    },
+  };
+  const session = createSession(source, {});
+  const act = (type, event) => session.act({ type, frameKey: session.frame().frameKey, ...event });
+  await session.refresh();
+  assert.deepEqual(
+    session.frame().rows.map((row) => row.name),
+    ['PRs', 'Build'],
+  );
+  assert.equal(session.frame().cells.find((c) => c.row === 1 && c.column === 0).id, 'other');
+  await act('bank', { delta: 1 });
+  await act('pad', { row: 0, column: 0 });
+  await act('option', { index: 0 });
+  const nonce = session.frame().pending.nonce;
+  items = [other, ...tasks.slice(1).reverse()];
+  completedIds = ['issue-0'];
+  await session.refresh();
+  assert.equal(session.frame().selectedId, 'issue-8');
+  assert.equal(session.frame().bank, 1);
+  await new Promise((resolve) => setTimeout(resolve, 960));
+  assert.equal(session.frame().selectedId, 'issue-8');
+  assert.equal(session.frame().pending.nonce, nonce);
+  assert.equal(session.frame().bank, 0);
+  assert.equal(session.frame().cells.find((c) => c.row === 0 && c.column === 7).id, 'issue-8');
+  assert.equal(
+    session.frame().cells.some((c) => c.completing),
+    false,
+  );
+  items = items.filter((i) => i.id !== 'other');
+  await session.refresh();
+  assert.equal(
+    session.frame().cells.some((c) => c.id === 'other'),
+    false,
+  );
+  await act('project', { row: 1 });
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.id),
+    ['two'],
+  );
+  assert.equal(session.frame().cells.length, 0);
+  failed = true;
+  await session.refresh();
+  assert.equal(session.frame().rows.length, 0);
+  assert.equal(session.frame().pending, null);
+});
+
+test('only a witnessed completion pulses, immediately drops actions, and a stale press never retargets', async () => {
+  const task = (id) => ({ id, revision: '1', title: id, text: '?', options: [{ id: 'x', label: 'X' }] });
+  let items = [task('a'), task('b')],
+    completedIds = [];
+  const session = createSession({ listSnapshot: async () => ({ items, completedIds }) }, {});
+  await session.refresh();
+  const before = session.frame().frameKey;
+  items = [items[1]];
+  completedIds = ['a'];
+  await session.refresh();
+  const fresh = session.frame();
+  assert.equal(fresh.selectedId, null);
+  assert.equal(fresh.cells[0].completing, true);
+  assert.equal(fresh.items.find((i) => i.id === 'a').canFocus, false);
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: fresh.frameKey });
+  assert.equal(session.frame().selectedId, null);
+  await session.act({ type: 'pad', row: 0, column: 1, frameKey: before });
+  assert.equal(session.frame().selectedId, null);
+});

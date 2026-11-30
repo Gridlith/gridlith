@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
+import { reconcileQueue } from './queue.mjs';
+
 export function createSession(
   source,
   { openLink, changed = () => {}, viewed = new Set(), onViewed = () => {} },
 ) {
-  let records = [],
+  let slots = [],
+    projects = [],
+    focusedProjectId = null,
+    pulseTimer,
+    freshnessTimer,
+    records = [],
     selectedId = null,
     pending = null,
     receipt = null;
@@ -37,8 +44,9 @@ export function createSession(
     createHash('sha256')
       .update(JSON.stringify([item.id, item.revision]))
       .digest('hex');
+  const needsAttention = (item) => !!item && (item.needsAttention === true || item.options.length > 0);
   function markViewed(item) {
-    if (!item?.options.length || selected()?.revision !== item.revision || selectedId !== item.id) return;
+    if (!needsAttention(item) || selected()?.revision !== item.revision || selectedId !== item.id) return;
     if (!layout().cells.some((cell) => cell.id === item.id)) return;
     const key = viewKey(item);
     if (!viewed.has(key)) {
@@ -51,40 +59,74 @@ export function createSession(
     pending = null;
     scroll = optionPage = 0;
   }
-  function layout() {
-    const projects = new Map();
-    for (const item of records) {
-      const project = item.projectId || 'questions';
-      if (!projects.has(project)) projects.set(project, []);
-      projects.get(project).push(item);
+  const projectOf = (item) => item.projectId || 'questions';
+  function groups() {
+    return projects
+      .filter((p) => !focusedProjectId || p.id === focusedProjectId)
+      .map((p) => ({
+        ...p,
+        tasks: slots.filter(
+          (item) => projectOf(item) === p.id && (!attentionOnly || needsAttention(item) || item.completing),
+        ),
+      }));
+  }
+  function followSelection() {
+    const rows = groups();
+    const row = rows.findIndex((p) => p.tasks.some((item) => item.id === selectedId));
+    if (row < 0) return;
+    page = Math.floor(row / 8);
+    bank = Math.floor(rows[row].tasks.findIndex((item) => item.id === selectedId) / 8);
+  }
+  function animate() {
+    clearTimeout(pulseTimer);
+    const time = Date.now();
+    slots = slots.filter((item) => !item.completing || time - item.started < 900);
+    const remaining = slots.filter((item) => item.completing);
+    if (remaining.length) {
+      const delay = Math.min(...remaining.map((item) => 150 - ((time - item.started) % 150)));
+      pulseTimer = setTimeout(() => {
+        const followed = layout().cells.some((c) => c.id === selectedId);
+        animate();
+        if (followed) followSelection();
+        changed();
+      }, delay);
+      pulseTimer.unref?.();
     }
-    const groups = [...projects.values()];
-    bank = Math.min(bank, Math.max(0, Math.ceil(groups.length / 8) - 1));
-    const columns = groups.slice(bank * 8, bank * 8 + 8);
-    const pages = Math.max(1, ...columns.map((group) => Math.ceil(group.length / 8)));
+  }
+  function layout() {
+    const groupsByProject = groups();
+    const pages = Math.max(1, Math.ceil(groupsByProject.length / 8));
     page = Math.min(page, pages - 1);
-    const cells = columns.flatMap((items, column) =>
-      items.slice(page * 8, page * 8 + 8).flatMap((item, row) => {
-        if (attentionOnly && !item.options.length) return [];
+    const visible = groupsByProject.slice(page * 8, page * 8 + 8);
+    const banks = Math.max(1, ...visible.map((p) => Math.ceil(p.tasks.length / 8)));
+    bank = Math.min(bank, banks - 1);
+    const rows = visible.map(({ id, name }, row) => ({ id, name, row }));
+    const cells = visible.flatMap((project, row) =>
+      project.tasks.slice(bank * 8, bank * 8 + 8).flatMap((item, column) => {
         return [
           {
             row,
             column,
             id: item.id,
+            ...(item.completing && {
+              completing: true,
+              completionId: item.completionId,
+              completionPhase: Math.min(5, Math.floor((Date.now() - item.started) / 150)),
+            }),
             status: item.status || 'review',
-            attention: item.options.length ? 'human' : 'none',
+            attention: needsAttention(item) ? 'human' : 'none',
             priority: item.blocking === true || item.priority === 'high' ? 'high' : 'regular',
-            unread: !!item.options.length && !viewed.has(viewKey(item)),
+            unread: needsAttention(item) && !viewed.has(viewKey(item)),
           },
         ];
       }),
     );
-    return { cells, pages, banks: Math.max(1, Math.ceil(groups.length / 8)) };
+    return { rows, cells, pages, banks };
   }
   function frame() {
     const grid = layout();
     const ids = new Set([...grid.cells.map((cell) => cell.id), selectedId]);
-    const items = records
+    const items = slots
       .filter((item) => ids.has(item.id))
       .map((item) => ({
         id: item.id,
@@ -99,7 +141,9 @@ export function createSession(
     const key = JSON.stringify([
       bank,
       page,
-      grid.cells,
+      grid.rows,
+      grid.cells.map(({ completionPhase, ...cell }) => cell),
+      focusedProjectId,
       items.map((item) => item.revision),
       selectedId,
       identity(selected()),
@@ -109,7 +153,8 @@ export function createSession(
     ]);
     return {
       ...grid,
-      canNext: records.some((item) => item.options.length > 0),
+      focusedProjectId,
+      canNext: records.some(needsAttention),
       items,
       selectedId,
       scroll,
@@ -124,11 +169,27 @@ export function createSession(
       frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
     };
   }
+  function unavailable() {
+    clearTimeout(pulseTimer);
+    clearTimeout(freshnessTimer);
+    slots = [];
+    projects = [];
+    records = [];
+    loaded = false;
+    select(null);
+    receipt = null;
+    freshUntil = 0;
+    notice = unresolved
+      ? 'Checking the previous submission. No answer will be resent.'
+      : 'Source unavailable. Check the viewer and connection.';
+  }
   async function refresh() {
     if (refreshing) return refreshing;
     refreshing = (async () => {
       try {
-        const latest = await source.list();
+        const snapshot = source.listSnapshot ? await source.listSnapshot() : { items: await source.list() };
+        const latest = snapshot.items;
+        const followed = layout().cells.some((c) => c.id === selectedId);
         let recoveryMessage;
         if (unresolved) {
           try {
@@ -146,26 +207,51 @@ export function createSession(
           }
         }
         const before = identity(selected());
-        records = latest.filter((item) => !settled.has(identity(item)));
-        if (!loaded || (selectedId && (!selected() || identity(selected()) !== before)))
-          select(selected()?.id || records[0]?.id || null);
+        const done = new Set(snapshot.completedIds || []);
+        const active = latest.filter((item) => {
+          if (item.status === 'done') done.add(item.id);
+          return (
+            !['done', 'cancelled', 'canceled', 'archived'].includes(item.status) &&
+            (source.listSnapshot || !settled.has(identity(item)))
+          );
+        });
+        slots = reconcileQueue(slots, active, done, Date.now());
+        records = slots.filter((item) => !item.completing);
+        const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
+        for (const item of slots) {
+          const id = projectOf(item);
+          if (!available.has(id)) available.set(id, { id, name: item.projectName || id });
+        }
+        projects = projects
+          .filter((p) => available.has(p.id))
+          .map((p) => {
+            const current = available.get(p.id);
+            available.delete(p.id);
+            return current;
+          })
+          .concat([...available.values()]);
+        if (!projects.some((p) => p.id === focusedProjectId)) focusedProjectId = null;
+        if (!loaded) select(records[0]?.id || null);
+        else if (selectedId && (!selected() || identity(selected()) !== before))
+          select(selected()?.id || null);
+        if (followed) followSelection();
+        animate();
         loaded = true;
         freshUntil = Date.now() + 30000;
+        clearTimeout(freshnessTimer);
+        freshnessTimer = setTimeout(() => {
+          unavailable();
+          changed();
+        }, 30000);
+        freshnessTimer.unref?.();
         if (recoveryMessage) notice = recoveryMessage;
         else if (!records.length)
           notice = receipt
             ? `Recorded: ${receipt.label}. No open questions.`
-            : 'No open questions for this viewer.';
+            : 'No open tasks for this viewer.';
         else if (!pending && !receipt) notice = 'Choose a pad to inspect its task.';
       } catch {
-        records = [];
-        loaded = false;
-        select(null);
-        receipt = null;
-        freshUntil = 0;
-        notice = unresolved
-          ? 'Checking the previous submission. No answer will be resent.'
-          : 'Source unavailable. Check the viewer and connection.';
+        unavailable();
       }
       changed();
     })().finally(() => {
@@ -184,7 +270,7 @@ export function createSession(
     switch (event.type) {
       case 'pad': {
         const cell = layout().cells.find((c) => c.column === event.column && c.row === event.row);
-        if (cell) {
+        if (cell && !cell.completing) {
           select(cell.id);
           markViewed(selected());
         }
@@ -198,31 +284,33 @@ export function createSession(
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
+      case 'project': {
+        const row = layout().rows.find((r) => r.row === event.row);
+        if (!row) return;
+        focusedProjectId = focusedProjectId === row.id ? null : row.id;
+        bank = page = 0;
+        if (selected() && focusedProjectId && projectOf(selected()) !== focusedProjectId) select(null);
+        if (selected()) followSelection();
+        break;
+      }
       case 'attention':
         attentionOnly = !attentionOnly;
         select(null);
         break;
       case 'bank':
         bank = Math.max(0, Math.min(layout().banks - 1, bank + delta));
-        page = 0;
-        select(null);
         break;
       case 'page':
         page = Math.max(0, Math.min(layout().pages - 1, page + delta));
-        select(null);
+        bank = 0;
         break;
       case 'next': {
-        const tasks = records.filter((record) => record.options.length);
+        const tasks = records.filter(needsAttention);
         const next = tasks[(tasks.findIndex((r) => r.id === selectedId) + 1) % tasks.length];
         if (next) {
-          const projects = [...new Set(records.map((r) => r.projectId || 'questions'))];
-          bank = Math.floor(projects.indexOf(next.projectId || 'questions') / 8);
-          page = Math.floor(
-            records
-              .filter((r) => (r.projectId || 'questions') === (next.projectId || 'questions'))
-              .findIndex((r) => r.id === next.id) / 8,
-          );
+          if (focusedProjectId && projectOf(next) !== focusedProjectId) focusedProjectId = null;
           select(next.id);
+          followSelection();
           markViewed(next);
         }
         break;
@@ -243,6 +331,7 @@ export function createSession(
             id: item.id,
             revision: item.revision,
             optionId: opt.id,
+            ...(item.interactionId && { interactionId: item.interactionId }),
             label: opt.label,
             nonce: randomUUID(),
           };
@@ -279,6 +368,7 @@ export function createSession(
             id: intent.id,
             revision: intent.revision,
             optionId: intent.optionId,
+            ...(intent.interactionId && { interactionId: intent.interactionId }),
             confirmed: true,
           });
           accepted(intent, recorded);

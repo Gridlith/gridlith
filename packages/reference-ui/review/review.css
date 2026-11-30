@@ -53,7 +53,7 @@ aside {
 }
 #grid {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr)) minmax(0, 1.35fr);
   gap: 4px;
 }
 #grid button {
@@ -129,7 +129,7 @@ aside {
   align-items: center;
 }
 #grid {
-  aspect-ratio: 1;
+  aspect-ratio: 9.35 / 8;
   grid-template-rows: repeat(8, minmax(0, 1fr));
 }
 #grid button {
@@ -280,4 +280,22 @@ main {
   margin: 0.45rem 0;
   color: #bdc6d0;
   font-size: 0.8rem;
+}
+
+#grid button.project-row {
+  margin-left: 3px;
+  border-color: #8b98a6;
+  background: #384956;
+}
+#grid .completion {
+  background: #20242c;
+}
+#grid .completion.on,
+[data-swatch="completion"] {
+  background: #972bff;
+}
+@media (prefers-reduced-motion: reduce) {
+  #grid .completion {
+    background: #7133a7;
+  }
 }

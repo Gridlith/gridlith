@@ -43,13 +43,13 @@ function render(frame) {
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
     button('Next question', { type: 'next' }, state.canNext === false),
   );
-  $('bank-position').textContent = `Bank ${state.bank + 1} / ${state.banks}`;
-  $('page-position').textContent = `Page ${state.page + 1} / ${state.pages}`;
+  $('bank-position').textContent = `Tasks ${state.bank + 1} / ${state.banks}`;
+  $('page-position').textContent = `Projects ${state.page + 1} / ${state.pages}`;
   const directions = [
-    ['up', '▲', 'Previous page', 'page', -1, state.page === 0],
-    ['left', '◀', 'Previous bank', 'bank', -1, state.bank === 0],
-    ['right', '▶', 'Next bank', 'bank', 1, state.bank + 1 >= state.banks],
-    ['down', '▼', 'Next page', 'page', 1, state.page + 1 >= state.pages],
+    ['up', '▲', 'Previous projects', 'page', -1, state.page === 0],
+    ['left', '◀', 'Previous tasks', 'bank', -1, state.bank === 0],
+    ['right', '▶', 'Next tasks', 'bank', 1, state.bank + 1 >= state.banks],
+    ['down', '▼', 'Next projects', 'page', 1, state.page + 1 >= state.pages],
   ];
   $('directions').replaceChildren(
     ...directions.map(([side, arrow, label, type, delta, disabled]) => {
@@ -62,7 +62,7 @@ function render(frame) {
   );
   const grid = $('grid');
   grid.replaceChildren();
-  for (let row = 0; row < 8; row++)
+  for (let row = 0; row < 8; row++) {
     for (let column = 0; column < 8; column++) {
       const cell = cells.find((c) => c.row === row && c.column === column);
       if (!cell) {
@@ -71,6 +71,14 @@ function render(frame) {
       }
       const item = items.find((i) => i.id === cell.id);
       const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
+      if (cell.completing) {
+        const pulse = node('span', '');
+        pulse.className = cell.completionPhase % 2 === 0 ? 'completion on' : 'completion';
+        pulse.title = 'Task completed';
+        pulse.setAttribute('aria-label', 'Task completed');
+        grid.append(pulse);
+        continue;
+      }
       pad.dataset.status = cell.status;
       pad.title = `${item.project} · ${item.title} · ${cell.status}`;
       if (cell.attention === 'human') {
@@ -83,6 +91,20 @@ function render(frame) {
       if (!pad.hasAttribute('aria-label')) pad.setAttribute('aria-label', `${item.title}, ${cell.status}`);
       grid.append(pad);
     }
+    const project = state.rows?.find((project) => project.row === row);
+    if (project) {
+      const scene = button(
+        project.name,
+        { type: 'project', row },
+        false,
+        state.focusedProjectId === project.id,
+      );
+      scene.className = 'project-row';
+      scene.title = `Focus project · ${project.name}`;
+      scene.setAttribute('aria-label', scene.title);
+      grid.append(scene);
+    } else grid.append(node('span', ''));
+  }
   const detail = $('detail');
   detail.replaceChildren();
   const item = items.find((i) => i.id === state.selectedId);
