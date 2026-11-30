@@ -211,14 +211,19 @@ export function createSession(source, { openLink, changed = () => {} }) {
             notice = 'Question changed. Review it again.';
             break;
           }
-          await source.answer({
+          const recorded = await source.answer({
             id: intent.id,
             revision: intent.revision,
             optionId: intent.optionId,
             confirmed: true,
           });
           settled.add(fingerprint);
-          receipt = { title: item.title, label: intent.label };
+          receipt = {
+            title: item.title,
+            label: intent.label,
+            acceptedAt: recorded?.acceptedAt,
+            receiptId: recorded?.receiptId,
+          };
           notice = `Answer recorded: ${intent.label}`;
           await refresh();
         } catch {

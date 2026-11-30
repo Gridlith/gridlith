@@ -102,7 +102,9 @@ function render(frame) {
         );
     }
   } else detail.append(node('p', 'Select a task to read its latest update.'));
-  $('result').textContent = receipt ? `Last recorded answer · ${receipt.title} · ${receipt.label}` : '';
+  $('result').textContent = receipt
+    ? `Last recorded answer · ${receipt.title} · ${receipt.label}${receipt.acceptedAt ? ` · ${receipt.acceptedAt}` : ''}`
+    : '';
   if (focused)
     [...document.querySelectorAll('button')]
       .find((b) => b.dataset.action === focused && !b.disabled)
