@@ -4,15 +4,15 @@ The macOS application launches this native Apple Silicon helper, writes session 
 
 ## Controls
 
-| Control | Action |
-|---|---|
-| Lit pad | Inspect its task. The screen shows the task title, question or update and current result. |
-| First encoder above the display | Scroll the body, including the full proposed answer during confirmation. |
-| First six buttons below the display | Review the corresponding source option. Page Left and Page Right switch sets of six. |
-| Last two buttons below the display | Focus the selected source on the Mac or open its associated document. |
-| First two buttons above the display | Filter for attention or select the next request. |
-| Last two buttons above the display | Cancel or confirm the displayed proposed answer. |
-| Arrow keys | Navigate project banks horizontally and task pages vertically. |
+| Control                             | Action                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
+| First encoder above the display     | Scroll the body, including the full proposed answer during confirmation.                  |
+| First six buttons below the display | Review the corresponding source option. Page Left and Page Right switch sets of six.      |
+| Last two buttons below the display  | Focus the selected source on the Mac or open its associated document.                     |
+| First two buttons above the display | Filter for attention or select the next request.                                          |
+| Last two buttons above the display  | Cancel or confirm the displayed proposed answer.                                          |
+| Arrow keys                          | Navigate project banks horizontally and task pages vertically.                            |
 
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 
