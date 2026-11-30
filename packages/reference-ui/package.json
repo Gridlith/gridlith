@@ -6,9 +6,11 @@
   "license": "Apache-2.0",
   "scripts": {
     "demo": "node serve.mjs",
+    "portfolio": "node portfolio-serve.mjs",
     "paperclip": "node paperclip-serve.mjs"
   },
   "dependencies": {
+    "@gridlith/paradev": "workspace:*",
     "@gridlith/paperclip": "workspace:*"
   }
 }

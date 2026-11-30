@@ -303,3 +303,20 @@ footer span:first-child {
     transition: none;
   }
 }
+.source-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.source-list section {
+  border-top: 2px solid currentColor;
+  padding-block: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.source-list details {
+  padding-block: 0.4rem;
+}
+.source-list summary {
+  cursor: pointer;
+}

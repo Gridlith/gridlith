@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gridlith · Provider portfolio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/portfolio.mjs"></script>
+</head>
+<body>
+  <header><strong>Gridlith</strong><span>Mission Control</span></header>
+  <main>
+    <h1>Provider portfolio</h1>
+    <nav aria-label="Portfolio controls">
+      <label>Provider <select id="providers"><option value="">All providers</option></select></label>
+      <button type="button" id="refresh">Refresh providers</button>
+    </nav>
+    <p id="pair-status" role="status">Checking pairing…</p>
+    <div id="sources" class="source-list"></div>
+  </main>
+</body>
+</html>

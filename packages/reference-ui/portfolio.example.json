@@ -1,0 +1,39 @@
+{
+  "sources": [
+    {
+      "id": "studio-projects",
+      "label": "Studio projects",
+      "kind": "paperclip",
+      "tokenEnv": "GRIDLITH_VIEWER_STUDIO_TOKEN",
+      "settings": {
+        "origin": "http://127.0.0.1:3100",
+        "workspaceId": "studio",
+        "companyId": "studio-company",
+        "companyName": "Studio",
+        "companyPrefix": "STU",
+        "projects": [
+          {
+            "projectId": "field-recorder",
+            "workstreamId": "recording",
+            "workstreamName": "Recording",
+            "ownerId": "studio-owner",
+            "goal": "Review the field recorder"
+          }
+        ]
+      }
+    },
+    {
+      "id": "studio-workspace",
+      "label": "Studio workspace",
+      "kind": "paradev",
+      "tokenEnv": "GRIDLITH_VIEWER_WORKSPACE_TOKEN",
+      "settings": {
+        "origin": "http://127.0.0.1:3421",
+        "workspaceId": "studio",
+        "paradevWorkspaceId": "84a05d54-26f3-4122-adc9-ad60b03cf761",
+        "projectId": "ab91c80d-4561-4c18-9b30-b29182ef123b",
+        "principalId": "studio-viewer"
+      }
+    }
+  ]
+}
