@@ -58,11 +58,28 @@ function broadcast() {
     if (device.stdin.writableLength < 262144) device.stdin.write(`${data}\n`);
   }
 }
-let restart, lastDeviceStatus;
-function deviceStatus(status) {
-  if (lastDeviceStatus === status) return;
+const deviceHints = new Map([
+  ['midi_ports', 'waiting for its MIDI User ports. Check power and USB.'],
+  ['sleep', 'waiting for the Mac to wake.'],
+  ['mode_changed', 'released after leaving User mode. Reconnect to resume.'],
+  ['display_missing', 'USB display not found. Check power and USB, then retry.'],
+  ['display_multiple', 'found multiple displays. Connect one Push 2 and retry.'],
+  ['display_endpoint', 'could not find the display output. Reconnect the USB cable and retry.'],
+  ['mode_ack', 'User mode did not respond. Check the User port and retry.'],
+  ['display_busy', 'The display is in use. Release it in the other app and retry.'],
+  ['display_open', 'The USB display could not be opened. Reconnect the USB cable and retry.'],
+  ['display_write', 'The display transfer stopped. Reconnect the USB cable and retry.'],
+  ['midi_write', 'The MIDI connection stopped. Reconnect the USB cable and retry.'],
+]);
+let restart, lastDeviceStatus, lastDeviceMessage;
+function deviceStatus(status, reason) {
+  const message =
+    deviceHints.get(reason) ||
+    (status === 'error' ? 'Connection failed. Retry the Push connection.' : status);
+  if (lastDeviceStatus === status && lastDeviceMessage === message) return;
   lastDeviceStatus = status;
-  console.log(JSON.stringify({ deviceStatus: `Push 2 ${status}` }));
+  lastDeviceMessage = message;
+  console.log(JSON.stringify({ deviceStatus: `Push 2 ${message}`, deviceState: status }));
 }
 function startDevice() {
   if (!devicePath || released || closing || device) return;
@@ -71,11 +88,12 @@ function startDevice() {
   child.stdin.on('error', () => {});
   child.on('error', () => deviceStatus('error'));
   createInterface({ input: child.stdout }).on('line', (line) => {
-    if (device !== child || released || closing || line.length > 4096) return;
+    if (device !== child || child.stdin.writableEnded || released || closing || line.length > 4096) return;
     try {
       const event = JSON.parse(line);
       if (event.type === 'deviceStatus') {
-        if (['connected', 'released', 'error', 'waiting'].includes(event.status)) deviceStatus(event.status);
+        if (['connected', 'released', 'error', 'waiting'].includes(event.status))
+          deviceStatus(event.status, event.reason);
         return;
       }
       void session.act(event).catch(() => {});
@@ -88,12 +106,22 @@ function startDevice() {
   broadcast();
 }
 process.on('SIGUSR2', () => {
+  if (!released && (lastDeviceStatus === 'error' || lastDeviceStatus === 'released')) {
+    clearTimeout(restart);
+    deviceStatus('reconnecting');
+    if (device) device.stdin.end();
+    else startDevice();
+    return;
+  }
   released = !released;
   if (released) {
     clearTimeout(restart);
     deviceStatus('released');
     device?.stdin.end();
-  } else startDevice();
+  } else {
+    deviceStatus('reconnecting');
+    startDevice();
+  }
 });
 const files = new Map([
   ['/', ['index.html', 'text/html']],
