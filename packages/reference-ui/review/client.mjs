@@ -42,12 +42,23 @@ function render(frame) {
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
     button('Next question', { type: 'next' }, state.canNext === false),
-    button('Previous bank', { type: 'bank', delta: -1 }, state.bank === 0),
-    node('span', `Bank ${state.bank + 1} / ${state.banks}`),
-    button('Next bank', { type: 'bank', delta: 1 }, state.bank + 1 >= state.banks),
-    button('Previous page', { type: 'page', delta: -1 }, state.page === 0),
-    node('span', `Page ${state.page + 1} / ${state.pages}`),
-    button('Next page', { type: 'page', delta: 1 }, state.page + 1 >= state.pages),
+  );
+  $('bank-position').textContent = `Bank ${state.bank + 1} / ${state.banks}`;
+  $('page-position').textContent = `Page ${state.page + 1} / ${state.pages}`;
+  const directions = [
+    ['up', '▲', 'Previous page', 'page', -1, state.page === 0],
+    ['left', '◀', 'Previous bank', 'bank', -1, state.bank === 0],
+    ['right', '▶', 'Next bank', 'bank', 1, state.bank + 1 >= state.banks],
+    ['down', '▼', 'Next page', 'page', 1, state.page + 1 >= state.pages],
+  ];
+  $('directions').replaceChildren(
+    ...directions.map(([side, arrow, label, type, delta, disabled]) => {
+      const control = button(arrow, { type, delta }, disabled);
+      control.className = side;
+      control.title = label;
+      control.setAttribute('aria-label', label);
+      return control;
+    }),
   );
   const grid = $('grid');
   grid.replaceChildren();
@@ -60,6 +71,7 @@ function render(frame) {
       }
       const item = items.find((i) => i.id === cell.id);
       const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
+      pad.dataset.status = cell.status;
       pad.title = `${item.project} · ${item.title} · ${cell.status}`;
       if (cell.attention === 'human') {
         pad.dataset.attention = cell.unread ? 'unread' : 'read';
@@ -68,6 +80,7 @@ function render(frame) {
         pad.title += ` · ${label}`;
         pad.setAttribute('aria-label', `${item.title}, ${label}`);
       }
+      if (!pad.hasAttribute('aria-label')) pad.setAttribute('aria-label', `${item.title}, ${cell.status}`);
       grid.append(pad);
     }
   const detail = $('detail');
@@ -133,6 +146,9 @@ stream.onerror = () => {
   lastRender = undefined;
   $('connection').textContent = 'Disconnected. Reopen Session matrix from the Gridlith app.';
   $('controls').replaceChildren();
+  $('directions').replaceChildren();
+  $('bank-position').textContent = '';
+  $('page-position').textContent = '';
   $('grid').replaceChildren();
   $('detail').replaceChildren();
   $('result').textContent = '';

@@ -1,4 +1,43 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gridlith · Session matrix</title><link rel="stylesheet" href="/review.css"><script type="module" src="/client.mjs"></script></head>
-<body><header>Gridlith</header><main><h1>Session matrix</h1><p id="connection" role="status">Connecting…</p><nav aria-label="Matrix controls" id="controls"></nav><div class="workspace"><section aria-label="Task pads"><div id="grid"></div></section><section aria-label="Selected task" id="detail"></section></div><p id="result" role="status"></p></main></body></html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gridlith · Session matrix</title><link rel="stylesheet" href="/review.css"><script type="module" src="/client.mjs"></script></head>
+<body>
+<header>Gridlith</header>
+<main>
+  <h1>Session matrix</h1>
+  <p id="connection" role="status">Connecting…</p>
+  <nav aria-label="Matrix controls" id="controls"></nav>
+  <div class="workspace">
+    <section aria-label="Task pads">
+      <div class="surface">
+        <div id="grid"></div>
+        <nav class="bank-nav" aria-label="Bank and page navigation">
+          <span id="bank-position"></span>
+          <div id="directions"></div>
+          <span id="page-position"></span>
+        </nav>
+      </div>
+
+    </section>
+    <div class="inspector">
+      <section class="pad-key" aria-label="Pad color key">
+        <h2>Pad key</h2>
+        <ul>
+          <li><i data-swatch="high"></i>High priority</li>
+          <li><i data-swatch="regular"></i>Regular priority</li>
+          <li><i data-swatch="running"></i>Running</li>
+          <li><i data-swatch="done"></i>Done</li>
+          <li><i data-swatch="blocked"></i>Blocked / failed</li>
+          <li><i data-swatch="review"></i>In review</li>
+          <li><i data-swatch="other"></i>Other task</li>
+        </ul>
+        <p>Unread questions blink. High priority blinks twice as fast. Opened questions stay solid.</p>
+      </section>
+      <section aria-label="Selected task" id="detail"></section>
+    </div>
+  </div>
+  <p id="result" role="status"></p>
+</main>
+</body>
+</html>
