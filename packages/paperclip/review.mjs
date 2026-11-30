@@ -62,13 +62,19 @@ function questionPriority(task) {
   return task.priority === 'critical' || task.priority === 'high' || blockingOpenWork ? 'high' : 'regular';
 }
 
-// Each source is registered to one operator and issue. Only a single, addressed,
+// Each source is registered to an operator and a project or issue. Only an addressed,
 // fixed-choice question may be answered. Other interaction kinds stay in the source app.
 export function createReviewSource(config) {
   const origin = originOf(config.origin);
-  const company = pathId(config.companyId),
-    project = pathId(config.projectId),
-    issue = pathId(config.issueId);
+  const company = pathId(config.companyId);
+  const project = pathId(config.projectId);
+  const projectMode = config.scope === 'project';
+  requireValue(config.scope == null || projectMode || config.scope === 'issue', 'Invalid Paperclip scope.');
+  requireValue(
+    !projectMode || (config.issueId == null && config.interactionId == null),
+    'Conflicting Paperclip scopes.',
+  );
+  const fixedIssue = projectMode ? null : pathId(config.issueId);
   const user = config.userId;
   requireValue(label(user, 256), 'Paperclip operator ID required.');
   const target = config.interactionId == null ? null : pathId(config.interactionId);
@@ -79,15 +85,14 @@ export function createReviewSource(config) {
     'Invalid documentation link.',
   );
   const transport = config.fetch ?? fetch;
-  const base = `/api/issues/${issue}`;
-  async function authorized() {
+  async function authorized(allowViewer = false) {
     // Pin the credential to this operation even if a credential callback rotates it.
     const token = typeof config.token === 'function' ? config.token() : config.token;
     requireValue(
       typeof token === 'string' && token.length > 0 && token.length <= 8192 && !/\s/.test(token),
       'Paperclip credential unavailable.',
     );
-    const request = async (path, body) => {
+    const request = async (path, body, withHeaders = false) => {
       const headers = { Accept: 'application/json', Authorization: `Bearer ${token}` };
       if (body) headers['Content-Type'] = 'application/json';
       const response = await transport(origin + path, {
@@ -103,19 +108,23 @@ export function createReviewSource(config) {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(new Error('Paperclip declined the answer.'), { code: 'ANSWER_REJECTED' });
       }
-      return readJSON(response);
+      const data = await readJSON(response);
+      return withHeaders ? { data, headers: response.headers } : data;
     };
     const me = await request('/api/cli-auth/me');
+    const membership = me.memberships?.find((member) => member.companyId === company);
+    const canAnswer = ['owner', 'admin', 'operator'].includes(membership?.membershipRole);
     requireValue(
       me.source === 'board_key' &&
         me.userId === user &&
         me.companyIds?.includes(company) &&
-        me.memberships?.some(
-          (m) => m.companyId === company && ['owner', 'admin', 'operator'].includes(m.membershipRole),
-        ),
-      'Current Paperclip operator cannot answer for this company.',
+        (canAnswer || (allowViewer && membership?.membershipRole === 'viewer')),
+      'Current Paperclip operator cannot use this company scope.',
     );
-    const task = await request(base);
+    return { request, canAnswer };
+  }
+  async function readTask(request, issue) {
+    const task = await request(`/api/issues/${issue}`);
     requireValue(
       task.id === issue &&
         task.companyId === company &&
@@ -123,11 +132,26 @@ export function createReviewSource(config) {
         label(task.title, 4096),
       'Paperclip issue or scope changed.',
     );
-    const interactions = await request(`${base}/interactions`);
+    return task;
+  }
+  async function readInteractions(request, issue) {
+    const interactions = await request(`/api/issues/${issue}/interactions`);
     requireValue(Array.isArray(interactions), 'Invalid interaction list.');
-    return { task, interactions, request };
+    return interactions;
+  }
+  function links(task) {
+    const issuePrefix =
+      prefix ??
+      (typeof task.identifier === 'string'
+        ? task.identifier.match(/^([a-z0-9][a-z0-9_-]{0,127})-\d+$/i)?.[1]
+        : undefined);
+    return {
+      ...(issuePrefix ? { sourceUrl: `${origin}/${issuePrefix}/issues/${task.id}` } : {}),
+      ...(docs ? { docsUrl: docs.href } : {}),
+    };
   }
   function projectRow(task, row) {
+    const issue = task.id;
     if (
       row?.kind !== 'ask_user_questions' ||
       row.companyId !== company ||
@@ -189,11 +213,6 @@ export function createReviewSource(config) {
         ]),
       )
       .digest('hex');
-    const issuePrefix =
-      prefix ??
-      (typeof task.identifier === 'string'
-        ? task.identifier.match(/^([a-z0-9][a-z0-9_-]{0,127})-\d+$/i)?.[1]
-        : undefined);
     return {
       id,
       title: task.title,
@@ -201,14 +220,13 @@ export function createReviewSource(config) {
       text,
       revision,
       options,
-      ...(issuePrefix ? { sourceUrl: `${origin}/${issuePrefix}/issues/${issue}` } : {}),
-      ...(docs ? { docsUrl: docs.href } : {}),
+      ...links(task),
     };
   }
-  function receipt(row, id, revision, optionId, questionId) {
+  function receipt(row, issue, interaction, id, revision, optionId, questionId) {
     const a = row?.result?.answers;
     requireValue(
-      row?.id === id &&
+      row?.id === interaction &&
         row.companyId === company &&
         row.issueId === issue &&
         row.kind === 'ask_user_questions' &&
@@ -226,28 +244,141 @@ export function createReviewSource(config) {
     );
     return { id, revision, optionId, status: 'accepted', receiptId: row.id, acceptedAt: row.resolvedAt };
   }
-  async function readIntent({ id, revision, optionId }) {
-    const { task, interactions, request } = await authorized();
-    const current = interactions.find((row) => row.id === id);
-    const item = projectRow(task, current);
-    requireValue(
-      item && item.revision === revision && item.options.some((o) => o.id === optionId),
-      'The reviewed question or choice changed.',
-      'ANSWER_NO_LONGER_CURRENT',
-    );
+  async function readIntent({ id, interactionId, revision, optionId }) {
+    const { request } = await authorized();
+    const issue = fixedIssue ?? pathId(id);
+    const task = await readTask(request, issue);
+    const interactions = await readInteractions(request, issue);
+    const current = interactions.find((row) => {
+      if (projectMode) {
+        if (interactionId != null && row.id !== interactionId) return false;
+      } else if (row.id !== id) return false;
+      const item = projectRow(task, row);
+      return item && item.revision === revision && item.options.some((o) => o.id === optionId);
+    });
+    requireValue(current, 'The reviewed question or choice changed.', 'ANSWER_NO_LONGER_CURRENT');
     const questionId = current.payload.questions[0].id;
     if (current.status === 'answered')
-      return { accepted: receipt(current, id, revision, optionId, questionId) };
+      return { accepted: receipt(current, issue, current.id, id, revision, optionId, questionId) };
     requireValue(
-      current.status === 'pending' && !['done', 'cancelled', 'canceled'].includes(task.status),
+      current.status === 'pending' &&
+        (projectMode
+          ? openIssueStatuses.has(task.status)
+          : !['done', 'cancelled', 'canceled'].includes(task.status)),
       'This question is no longer pending.',
       'ANSWER_NO_LONGER_CURRENT',
     );
-    return { accepted: null, request, questionId };
+    return { accepted: null, request, issue, interaction: current.id, questionId };
+  }
+  async function listProjectIssues(request) {
+    const summaries = [];
+    const ids = new Set();
+    const query = new URLSearchParams({
+      projectId: project,
+      view: 'index',
+      sortField: 'id',
+      sortDir: 'asc',
+      limit: '50',
+    });
+    for (;;) {
+      const { data, headers } = await request(`/api/companies/${company}/issues?${query}`, null, true);
+      requireValue(Array.isArray(data) && data.length <= 50, 'Invalid Paperclip project page.');
+      for (const row of data) {
+        const id = pathId(row?.id);
+        requireValue(
+          row.companyId === company && row.projectId === project && !ids.has(id),
+          'Paperclip project pagination or scope changed.',
+        );
+        ids.add(id);
+        summaries.push(row);
+      }
+      const more = headers.get('x-paperclip-has-more');
+      const cursor = headers.get('x-paperclip-next-after-id');
+      requireValue(
+        more === 'true' || more === 'false',
+        'Paperclip did not verify complete project pagination.',
+      );
+      if (more === 'false') {
+        requireValue(!cursor, 'Invalid Paperclip final page.');
+        break;
+      }
+      requireValue(
+        data.length && cursor === data.at(-1).id && summaries.length < 10000,
+        'Invalid or excessive Paperclip project pagination.',
+      );
+      query.set('afterId', cursor);
+    }
+    return summaries;
+  }
+  async function listSnapshot() {
+    const { request, canAnswer } = await authorized(true);
+    const descriptor = await request(`/api/projects/${project}`);
+    requireValue(
+      descriptor.id === project && descriptor.companyId === company && label(descriptor.name, 4096),
+      'Paperclip project or scope changed.',
+    );
+    const projectInfo = { id: project, name: descriptor.name };
+    const summaries = await listProjectIssues(request);
+    const completedIds = summaries.filter((row) => row.status === 'done').map((row) => row.id);
+    const open = summaries.filter((row) => openIssueStatuses.has(row.status));
+    const items = [];
+    for (let i = 0; i < open.length; i += 4) {
+      const group = await Promise.all(
+        open.slice(i, i + 4).map(async (row) => {
+          const task = await readTask(request, row.id);
+          if (task.status === 'done') return { completed: task.id };
+          if (!openIssueStatuses.has(task.status)) return {};
+          const interactions = await readInteractions(request, task.id);
+          const pending = interactions
+            .filter((entry) => entry?.status === 'pending')
+            .sort(
+              (a, b) =>
+                String(a.createdAt).localeCompare(String(b.createdAt)) ||
+                String(a.id).localeCompare(String(b.id)),
+            );
+          const question = pending.map((entry) => projectRow(task, entry)).find(Boolean);
+          const text = typeof task.description === 'string' ? task.description : '';
+          const taskRevision = createHash('sha256')
+            .update(JSON.stringify([origin, company, project, user, task.id, task.title, text, task.status]))
+            .digest('hex');
+          const card = question
+            ? { ...question, interactionId: question.id, options: canAnswer ? question.options : [] }
+            : {
+                title: task.title,
+                text,
+                options: [],
+                priority: questionPriority(task),
+                ...links(task),
+                revision: taskRevision,
+              };
+          return {
+            card: {
+              ...card,
+              id: task.id,
+              taskId: task.id,
+              taskRevision,
+              needsAttention: !!question || task.assigneeUserId === user,
+              status: task.status,
+              projectId: project,
+              projectName: descriptor.name,
+            },
+          };
+        }),
+      );
+      for (const { card, completed } of group) {
+        if (card) items.push(card);
+        if (completed) completedIds.push(completed);
+      }
+    }
+    return { items, completedIds, projects: [projectInfo] };
   }
   return {
+    ...(projectMode ? { listSnapshot } : {}),
     async list() {
-      const { task, interactions } = await authorized();
+      if (projectMode) return (await listSnapshot()).items;
+      const { request } = await authorized();
+      const task = await readTask(request, fixedIssue);
+      const interactions = await readInteractions(request, fixedIssue);
       if (['done', 'cancelled', 'canceled'].includes(task.status)) return [];
       return interactions
         .filter((row) => row.status === 'pending')
@@ -258,17 +389,22 @@ export function createReviewSource(config) {
       const { accepted } = await readIntent(intent);
       return accepted;
     },
-    async answer({ id, revision, optionId, confirmed }) {
+    async answer({ id, interactionId, revision, optionId, confirmed }) {
       requireValue(confirmed === true, 'An explicit confirmation is required.');
-      const { accepted, request, questionId } = await readIntent({ id, revision, optionId });
+      const { accepted, request, issue, interaction, questionId } = await readIntent({
+        id,
+        interactionId,
+        revision,
+        optionId,
+      });
       if (accepted) return accepted;
       // Paperclip writes under a pending-state guard and atomically queues delivery.
       // Never automatically repeat a POST. A retry re-reads the authoritative result.
       try {
-        const result = await request(`${base}/interactions/${id}/respond`, {
+        const result = await request(`/api/issues/${issue}/interactions/${interaction}/respond`, {
           answers: [{ questionId, optionIds: [optionId] }],
         });
-        return receipt(result, id, revision, optionId, questionId);
+        return receipt(result, issue, interaction, id, revision, optionId, questionId);
       } catch (error) {
         if (error?.code === 'ANSWER_REJECTED') throw error;
         throw Object.assign(new Error('Paperclip submission outcome is unknown.'), {
