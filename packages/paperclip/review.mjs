@@ -31,10 +31,10 @@ function originOf(value) {
 }
 
 async function readJSON(response) {
-  requireValue(
-    response.ok && response.headers.get('content-type')?.toLowerCase().startsWith('application/json'),
-    'Paperclip refused the request or returned an unexpected response.',
-  );
+  if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Paperclip refused the request or returned an unexpected response.');
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -43,6 +43,23 @@ async function readJSON(response) {
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+const openIssueStatuses = new Set(['backlog', 'todo', 'in_progress', 'in_review', 'blocked']);
+
+function questionPriority(task) {
+  const blockingOpenWork =
+    Array.isArray(task.blocks) &&
+    task.blocks.some(
+      (edge) =>
+        edge &&
+        !edge.locked &&
+        typeof edge.id === 'string' &&
+        edge.id.length > 0 &&
+        edge.id !== task.id &&
+        openIssueStatuses.has(edge.status),
+    );
+  return task.priority === 'critical' || task.priority === 'high' || blockingOpenWork ? 'high' : 'regular';
 }
 
 // Each source is registered to one operator and issue. Only a single, addressed,
@@ -180,6 +197,7 @@ export function createReviewSource(config) {
     return {
       id,
       title: task.title,
+      priority: questionPriority(task),
       text,
       revision,
       options,

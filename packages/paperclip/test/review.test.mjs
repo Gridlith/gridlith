@@ -69,7 +69,15 @@ function fixture() {
         resolvedAt: '2025-01-02T00:15:00Z',
         result: { version: 1, answers },
       });
-      if (state.conflict) return new Response(null, { status: 409 });
+      if (state.conflict)
+        return new Response(
+          new ReadableStream({
+            cancel: () => {
+              state.cancelled = true;
+            },
+          }),
+          { status: 409 },
+        );
       if (state.lost) throw new Error('Connection closed');
       return Response.json(row);
     },
@@ -145,6 +153,7 @@ test('a conflicting submission reconciles the matching receipt without resending
   const intent = { id: card.id, revision: card.revision, optionId: 'one', confirmed: true };
   state.conflict = true;
   await assert.rejects(source.answer(intent), { code: 'ANSWER_OUTCOME_UNKNOWN' });
+  assert.equal(state.cancelled, true);
   assert.equal((await source.readReceipt(intent)).optionId, 'one');
   assert.equal(state.posts, 1);
 });
@@ -176,4 +185,43 @@ test('questions without a usable source link remain reviewable', async () => {
     assert.equal(card.id, 'interaction');
     assert.ok(!Object.hasOwn(card, 'sourceUrl'));
   }
+});
+
+test('priority follows current structured issue fields and visible outgoing dependencies', async () => {
+  const { source, state } = fixture();
+  state.row.payload.questions[0].prompt = 'Urgent: blocking everything!';
+  const [original] = await source.list();
+  assert.equal(original.priority, 'regular');
+  const check = async (priority) => {
+    const [current] = await source.list();
+    assert.equal(current.priority, priority);
+    assert.equal(current.revision, original.revision);
+  };
+  for (const [value, expected] of [
+    ['high', 'high'],
+    ['critical', 'high'],
+    ['medium', 'regular'],
+    ['low', 'regular'],
+  ]) {
+    state.issue.priority = value;
+    await check(expected);
+  }
+  const downstream = { id: 'dependent', status: 'todo' };
+  state.issue.blockedBy = [downstream];
+  state.issue.status = 'blocked';
+  await check('regular');
+  for (const status of ['backlog', 'todo', 'in_progress', 'in_review', 'blocked']) {
+    state.issue.blocks = [{ ...downstream, status }];
+    await check('high');
+  }
+  state.issue.blocks = [
+    { ...downstream, status: 'done' },
+    { ...downstream, status: 'cancelled' },
+    { id: 'private', locked: true },
+    { ...downstream, locked: true },
+    { id: 'other', status: 'unknown' },
+    { status: 'todo' },
+  ];
+  await check('regular');
+  assert.equal(state.posts, 0);
 });
