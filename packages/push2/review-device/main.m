@@ -29,7 +29,11 @@ static bool dirty, connected, yielded, sleeping;
 static io_connect_t powerRoot;
 static volatile sig_atomic_t stopping;
 static double lastWrite, lastTry;
-static uint8_t leds[64];
+static uint16_t padLEDs[64];
+static const uint8_t buttons[]={20,21,22,23,24,25,26,27,44,45,46,47,62,63,102,103,109};
+static uint16_t buttonLEDs[sizeof buttons];
+static bool animationRunning;
+static double nextClock;
 static const char endpointName[] = "Ableton Push 2 User Port";
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)/1e9; }
@@ -124,12 +128,53 @@ static bool waitMode(MidiOwnership expected, MidiOwnership waiting) {
     return ownership()==expected && samePorts();
 }
 
+typedef bool (*LEDWrite)(const uint8_t *,unsigned);
+
+static bool userWrite(const uint8_t *bytes,unsigned size) {
+    @synchronized(guard) { return mode==MIDI_OWN_USER && midiWrite(bytes,size); }
+}
+
+static void resetLEDs(void) {
+    memset(padLEDs,0xff,sizeof padLEDs);
+    memset(buttonLEDs,0xff,sizeof buttonLEDs);
+    animationRunning=false;
+}
+
+static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LEDWrite write) {
+    if (*old==state) return true;
+    if (state==BlinkRed && !write((const uint8_t[]){status,key,0},3)) return false;
+    if (!write((const uint8_t[]){status|(state>>8),key,state&127},3)) return false;
+    *old=state;
+    return true;
+}
+
+static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
+    // A nil frame releases only LEDs initialized during this ownership.
+    bool blinking=false;
+    for (unsigned i=0;i<64;i++) {
+        if (!frame && padLEDs[i]==UINT16_MAX) continue;
+        uint16_t light=frame ? padLight(frame,36+i) : 0;
+        blinking |= light==BlinkRed;
+        if (!updateLED(0x90,36+i,light,&padLEDs[i],write)) return false;
+    }
+    for (unsigned i=0;i<sizeof buttons;i++) {
+        if (!frame && buttonLEDs[i]==UINT16_MAX) continue;
+        uint8_t light=frame ? buttonColor(frame,buttons[i]) : 0;
+        if (!updateLED(0xb0,buttons[i],light,&buttonLEDs[i],write)) return false;
+    }
+    if (blinking!=animationRunning) {
+        if (!write((const uint8_t[]){blinking ? 0xfa : 0xfc},1)) return false;
+        animationRunning=blinking;
+        nextClock=now();
+    }
+    return true;
+}
+
 static void detach(bool returnLive) {
     @synchronized(guard) { shown=nil; }
     usb_close();
     if (returnLive && ownership()==MIDI_OWN_USER && samePorts()) {
-        for (uint8_t key=36;key<=99 && ownership()==MIDI_OWN_USER;key++)
-            midiWrite((const uint8_t[]){0x90,key,0},3);
+        updateLEDs(nil,userWrite);
         bool releasing=false;
         @synchronized(guard) {
             if (mode==MIDI_OWN_USER) { mode=MIDI_RELEASING; releasing=true; }
@@ -161,13 +206,13 @@ static void attach(void) {
         fprintf(stderr,"Push 2 User mode unavailable.\n");
         yielded=true; report(@"error", @"mode_ack"); return;
     }
+    resetLEDs();
     const char *displayError = usb_open();
     if (displayError) {
         fprintf(stderr,"Push 2 display unavailable. Release its USB display and reconnect.\n");
         detach(true); yielded=true; report(@"error", @(displayError)); return;
     }
     connected=true; dirty=true;
-    memset(leds,0xff,sizeof leds);
     fprintf(stderr,"Push 2 connected.\n");
 }
 
@@ -203,18 +248,20 @@ static void updateDevice(void) {
         fprintf(stderr,"Push 2 released.\n");
         return;
     }
+    if (animationRunning && now()>=nextClock) {
+        if (!userWrite((const uint8_t[]){0xf8},1)) {
+            detach(true); report(@"error", @"midi_write"); return;
+        }
+        // 24 ticks per quarter note at 120 bpm on the owned User port.
+        nextClock=MAX(nextClock+1.0/48,now());
+    }
     if (!pixels || (!dirty && now()-lastWrite<.8)) return;
     if (dirty) { @synchronized(guard) { shown=nil; } }
     if (ownership()!=MIDI_OWN_USER || !transfer_frame(pixels.bytes,ownedWrite,NULL)) {
         detach(true); report(@"error", @"display_write"); return;
     }
-    for (unsigned i=0;i<64;i++) {
-        uint8_t color=padColor(wanted,36+i);
-        if (leds[i]==color) continue;
-        if (ownership()!=MIDI_OWN_USER || !midiWrite((const uint8_t[]){0x90,36+i,color},3)) {
-            detach(true); report(@"error", @"midi_write"); return;
-        }
-        leds[i]=color;
+    if (!updateLEDs(wanted,userWrite)) {
+        detach(true); report(@"error", @"midi_write"); return;
     }
     @synchronized(guard) {
         if (mode==MIDI_OWN_USER) { if (dirty) shownAt=mach_absolute_time(); shown=wanted; shownMaximum=wantedMaximum; }
@@ -227,7 +274,7 @@ static bool validFrame(id frame) {
     if (![frame isKindOfClass:NSDictionary.class] || !stringField(frame[@"frameKey"]).length
         || ![frame[@"items"] isKindOfClass:NSArray.class] || ![frame[@"cells"] isKindOfClass:NSArray.class]
         || [frame[@"cells"] count]>64) return false;
-    for (NSString *key in @[@"bank",@"banks",@"page",@"pages"])
+    for (NSString *key in @[@"bank",@"banks",@"page",@"pages",@"canNext",@"submitting",@"attentionOnly"])
         if (frame[key] && ![frame[key] isKindOfClass:NSNumber.class]) return false;
     for (NSString *key in @[@"optionPage",@"scroll"]) {
         if (![frame[key] isKindOfClass:NSNumber.class] || [frame[key] integerValue]<0
@@ -243,6 +290,7 @@ static bool validFrame(id frame) {
     }
     for (id cell in frame[@"cells"])
         if (![cell isKindOfClass:NSDictionary.class] || ![cell[@"row"] isKindOfClass:NSNumber.class]
+            || (cell[@"unread"] && ![cell[@"unread"] isKindOfClass:NSNumber.class])
             || ![cell[@"column"] isKindOfClass:NSNumber.class] || ![cell[@"status"] isKindOfClass:NSString.class]) return false;
     return true;
 }

@@ -52,7 +52,7 @@ int main(void) {
         assert(transfer_frame(wire,checkWrite,&sink) && sink.writes==21);
         sink.writes=0; sink.abortAt=3;
         assert(!transfer_frame(wire,checkWrite,&sink) && sink.writes==3);
-        assert(padColor(frame,92)>0 && padColor(frame,36)==0);
+        assert(padLight(frame,92)>0 && padLight(frame,36)==0);
         NSDictionary *pad=actionFor(frame,maximum,0x90,92,37);
         assert([pad[@"type"] isEqual:@"pad"] && [pad[@"row"] isEqual:@0] && [pad[@"column"] isEqual:@0]);
         assert(actionFor(frame,maximum,0x90,92,0)==nil && actionFor(frame,maximum,0x90,36,120)==nil);

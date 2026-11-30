@@ -9,16 +9,44 @@ NSDictionary *selectedItem(NSDictionary *frame) {
     return nil;
 }
 
-uint8_t padColor(NSDictionary *frame, uint8_t note) {
+uint16_t padLight(NSDictionary *frame, uint8_t note) {
     for (NSDictionary *cell in frame[@"cells"]) {
         if ([cell[@"row"] integerValue] != 7 - (note - 36) / 8 || [cell[@"column"] integerValue] != (note - 36) % 8) continue;
-        if ([cell[@"id"] isEqual:frame[@"selectedId"]]) return 122;
         id attention = cell[@"attention"];
-        if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO]) return 127;
+        if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO])
+            return [cell[@"unread"] boolValue] ? BlinkRed : 127;
+        if ([cell[@"id"] isEqual:frame[@"selectedId"]]) return 122;
         NSDictionary *colors = @{@"blocked":@127, @"failed":@127, @"running":@125, @"done":@126, @"review":@123};
         return (uint8_t)[(colors[cell[@"status"] ?: @""] ?: @124) intValue];
     }
     return 0;
+}
+
+uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
+    if ([frame[@"submitting"] boolValue]) return 0;
+    NSDictionary *item = selectedItem(frame);
+    NSArray *options = item[@"options"];
+    NSUInteger page = [frame[@"optionPage"] unsignedIntegerValue];
+    NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
+    if (cc >= 20 && cc <= 25) {
+        NSUInteger index = page*6 + cc-20;
+        if (index >= options.count) return 0;
+        return [options[index][@"id"] isEqual:pending[@"optionId"]] ? 126 : 123;
+    }
+    switch (cc) {
+        case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
+        case 27: return [item[@"canDocs"] boolValue] ? 122 : 0;
+        case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
+        case 45: return [frame[@"bank"] integerValue]+1 < [frame[@"banks"] integerValue] ? 127 : 0;
+        case 46: return [frame[@"page"] integerValue] > 0 ? 127 : 0;
+        case 47: return [frame[@"page"] integerValue]+1 < [frame[@"pages"] integerValue] ? 127 : 0;
+        case 62: return page > 0 ? 127 : 0;
+        case 63: return (page+1)*6 < options.count ? 127 : 0;
+        case 102: return [frame[@"attentionOnly"] boolValue] ? 126 : 123;
+        case 103: return [frame[@"canNext"] boolValue] ? 122 : 0;
+        case 109: return stringField(pending[@"nonce"]).length ? 126 : 0;
+        default: return 0;
+    }
 }
 
 NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, uint8_t key, uint8_t value) {
@@ -26,7 +54,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     if (!frameKey.length || !value) return nil;
     NSMutableDictionary *out = [@{@"frameKey":frameKey} mutableCopy];
     if (status == 0x90 && key >= 36 && key <= 99) {
-        if (!padColor(frame,key)) return nil;
+        if (!padLight(frame,key)) return nil;
         out[@"type"] = @"pad";
         out[@"row"] = @(7 - (key - 36) / 8);
         out[@"column"] = @((key - 36) % 8);
@@ -37,7 +65,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         NSInteger after = MAX(0, MIN(offset + delta,maximum));
         if (after == before) return nil;
         out[@"type"] = @"scroll"; out[@"delta"] = @(after-before);
-    } else if (value != 127) return nil;
+    } else if (value != 127 || !buttonColor(frame,key)) return nil;
     else if (key >= 20 && key <= 25) {
         NSUInteger index = key-20, page = [frame[@"optionPage"] unsignedIntegerValue];
         if (page * 6 + index >= [selectedItem(frame)[@"options"] count]) return nil;

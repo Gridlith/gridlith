@@ -14,6 +14,8 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | Last button above the display       | Confirm the displayed answer.                                                             |
 | Arrow keys                          | Navigate project banks horizontally and task pages vertically.                            |
 
+An unread request blinks red. Once inspected, its pad stays solid red while it needs attention. The Push User port drives the blink with MIDI clock. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
+
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 
 The helper waits for User mode acknowledgement, then opens interface 0 of a single Ableton Push 2 using its vendor and product IDs. It matches the USB descriptor fields as registry properties and checks the bulk OUT endpoint before sending a frame. The device reports connected after the first completed display transfer and pad update. Failure reports distinguish a missing display, multiple displays, exclusive access, interface open failure, endpoint mismatch and transfer errors. Rendering uses system fonts, line wrapping and a scroll indicator. Unchanged frames repeat at a low rate to keep the device display awake.
