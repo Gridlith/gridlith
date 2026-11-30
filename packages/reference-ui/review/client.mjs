@@ -67,9 +67,12 @@ function render(frame) {
   detail.replaceChildren();
   const item = items.find((i) => i.id === state.selectedId);
   if (item) {
-    detail.append(node('small', item.project), node('h2', item.title));
-    const body = node('pre', pending ? `${item.text}\n\nSelected answer: ${pending.label}` : item.text);
-    detail.append(body);
+    const body = node('div', '');
+    body.className = 'question';
+    const title = node('h2', item.title.endsWith(':') ? item.title : `${item.title}:`);
+    body.append(title, ` ${item.text}`);
+    if (pending) body.append(`\nSelected answer: ${pending.label}`);
+    detail.append(node('small', item.project), body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
     const nav = node('aside', '');
     nav.append(

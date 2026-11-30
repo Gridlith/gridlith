@@ -73,15 +73,17 @@ aside {
   align-self: start;
   overflow-wrap: anywhere;
 }
-pre {
+.question {
   white-space: pre-wrap;
-  font: inherit;
+  margin: 0.4rem 0;
   line-height: 1.55;
   max-height: 18rem;
   overflow: auto;
 }
-#detail h2 {
-  margin-top: 0;
+.question h2 {
+  display: inline;
+  font-size: inherit;
+  margin: 0;
 }
 @media (max-width: 800px) {
   .workspace {

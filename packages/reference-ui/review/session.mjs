@@ -169,7 +169,8 @@ export function createSession(source, { openLink, changed = () => {} }) {
       }
       case 'scroll': {
         const length =
-          (item?.text.length || 0) + (pending ? `\n\nSelected answer: ${pending.label}`.length : 0);
+          (item ? item.title.length + 2 + item.text.length : 0) +
+          (pending ? `\nSelected answer: ${pending.label}`.length : 0);
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
