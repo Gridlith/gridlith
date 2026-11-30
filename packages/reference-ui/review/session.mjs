@@ -17,6 +17,17 @@ export function createSession(source, { openLink, changed = () => {} }) {
     refreshing,
     submitting = false;
   const settled = new Set();
+  let unresolved = null;
+  function accepted(intent, recorded) {
+    settled.add(intent.fingerprint);
+    receipt = {
+      title: intent.title,
+      label: intent.label,
+      acceptedAt: recorded?.acceptedAt,
+      receiptId: recorded?.receiptId,
+    };
+    notice = `Answer recorded: ${intent.label}`;
+  }
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
   function select(id) {
@@ -98,13 +109,21 @@ export function createSession(source, { openLink, changed = () => {} }) {
     refreshing = (async () => {
       try {
         const latest = await source.list();
+        let recoveryMessage;
+        if (unresolved) {
+          const verified = await source.readReceipt(unresolved);
+          if (verified) accepted(unresolved, verified);
+          else recoveryMessage = 'The question is still open. Review it again before confirming.';
+          unresolved = null;
+        }
         const before = identity(selected());
         records = latest.filter((item) => !settled.has(identity(item)));
         if (!loaded || (selectedId && (!selected() || identity(selected()) !== before)))
           select(selected()?.id || records[0]?.id || null);
         loaded = true;
         freshUntil = Date.now() + 30000;
-        if (!records.length)
+        if (recoveryMessage) notice = recoveryMessage;
+        else if (!records.length)
           notice = receipt
             ? `Recorded: ${receipt.label}. No open questions.`
             : 'No open questions for this viewer.';
@@ -115,7 +134,9 @@ export function createSession(source, { openLink, changed = () => {} }) {
         select(null);
         receipt = null;
         freshUntil = 0;
-        notice = 'Source unavailable. Check the viewer and connection.';
+        notice = unresolved
+          ? 'Checking the previous submission. No answer will be resent.'
+          : 'Source unavailable. Check the viewer and connection.';
       }
       changed();
     })().finally(() => {
@@ -199,8 +220,8 @@ export function createSession(source, { openLink, changed = () => {} }) {
         break;
       case 'confirm': {
         if (!item || !pending || event.nonce !== pending.nonce) return;
-        const intent = pending,
-          fingerprint = identity(item);
+        const fingerprint = identity(item);
+        const intent = { ...pending, title: item.title, fingerprint };
         submitting = true;
         pending = null;
         notice = 'Checking the current question…';
@@ -217,18 +238,13 @@ export function createSession(source, { openLink, changed = () => {} }) {
             optionId: intent.optionId,
             confirmed: true,
           });
-          settled.add(fingerprint);
-          receipt = {
-            title: item.title,
-            label: intent.label,
-            acceptedAt: recorded?.acceptedAt,
-            receiptId: recorded?.receiptId,
-          };
-          notice = `Answer recorded: ${intent.label}`;
+          accepted(intent, recorded);
           await refresh();
         } catch {
+          if (source.readReceipt) unresolved = intent;
           await refresh();
-          notice = 'Submission could not be confirmed. Check the source before trying again.';
+          if (!source.readReceipt)
+            notice = 'Submission could not be confirmed. Check the source before trying again.';
         } finally {
           submitting = false;
           changed();

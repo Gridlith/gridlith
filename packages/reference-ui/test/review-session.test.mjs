@@ -34,3 +34,40 @@ test('selection previews, stale revisions and replay cannot submit; confirmation
   assert.equal(answered, 1);
   assert.equal(session.frame().receipt.label, 'First');
 });
+
+test('lost successful reply is reconciled with a read-only receipt after reconnection', async () => {
+  const question = {
+    id: 'q',
+    revision: 'v1',
+    title: 'Pick one',
+    text: 'Question',
+    options: [{ id: 'one', label: 'One' }],
+  };
+  let writes = 0,
+    reachable = true;
+  const source = {
+    list: async () => {
+      if (!reachable) throw Error('offline');
+      return writes ? [] : [question];
+    },
+    answer: async () => {
+      writes++;
+      reachable = false;
+      throw Error('reply lost');
+    },
+    readReceipt: async (intent) => {
+      assert.equal(intent.optionId, 'one');
+      return { receiptId: 'r', acceptedAt: 'now' };
+    },
+  };
+  const s = createSession(source, {});
+  await s.refresh();
+  await s.act({ type: 'option', index: 0, frameKey: s.frame().frameKey });
+  await s.act({ type: 'confirm', frameKey: s.frame().frameKey, nonce: s.frame().pending.nonce });
+  assert.equal(writes, 1);
+  assert.match(s.frame().notice, /No answer will be resent/);
+  reachable = true;
+  await s.refresh();
+  assert.equal(s.frame().receipt.receiptId, 'r');
+  assert.equal(writes, 1);
+});
