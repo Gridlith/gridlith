@@ -39,6 +39,7 @@ cp "$repo/LICENSE" "$repo/NOTICE" "$resources/licenses/"
 
 # Ship only runtime files from the reviewed project. Preserve relative imports.
 mkdir -p "$runtime/packages/reference-ui/review" "$runtime/packages/paperclip"
+cp -R "$repo/packages/reference-ui/brand" "$runtime/packages/reference-ui/"
 cp "$repo/packages/reference-ui/fixture.mjs" "$runtime/packages/reference-ui/"
 for file in "$repo"/packages/reference-ui/review/*; do
   case "$file" in

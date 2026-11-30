@@ -127,6 +127,7 @@ process.on('SIGUSR2', () => {
 });
 const files = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/favicon.ico', ['../brand/favicon.ico', 'image/x-icon']],
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);

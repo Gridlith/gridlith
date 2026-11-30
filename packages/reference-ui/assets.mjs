@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 const files = new Map(
   Object.entries({
+    '/favicon.ico': 'brand/favicon.ico',
     '/app.mjs': 'app.mjs',
     '/fixture.mjs': 'fixture.mjs',
     '/live-view.mjs': 'live-view.mjs',
@@ -35,13 +36,13 @@ export async function sendAsset(req, res, live = false) {
         : 'text/javascript';
     return res
       .writeHead(200, {
-        'Content-Type': `${type}; charset=utf-8`,
+        'Content-Type': file.endsWith('.ico') ? 'image/x-icon' : `${type}; charset=utf-8`,
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
         'Cross-Origin-Resource-Policy': 'same-origin',
         'Cross-Origin-Opener-Policy': 'same-origin',
-        'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src ${live ? "'self'" : "'none'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ${live ? "'self'" : "'none'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
       })
       .end(content);
   } catch {

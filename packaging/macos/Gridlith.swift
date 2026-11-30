@@ -300,8 +300,20 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             edit.submenu?.addItem(withTitle: title, action: Selector(action), keyEquivalent: shortcut)
         }
         NSApp.mainMenu = appMenu
-        menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        menuItem.button?.title = "Gridlith"
+        menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = menuItem.button {
+            if let url = Bundle.main.url(forResource: "gridlith", withExtension: "svg",
+                                         subdirectory: "runtime/packages/reference-ui/brand"),
+               let mark = NSImage(contentsOf: url) {
+                mark.size = NSSize(width: 18, height: 18)
+                mark.isTemplate = true
+                button.image = mark
+            } else {
+                button.title = "G"
+            }
+            button.setAccessibilityLabel("Gridlith")
+            button.toolTip = "Gridlith"
+        }
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (title, action) in [("Open matrix",#selector(openMatrix)),("Settings",#selector(show)),

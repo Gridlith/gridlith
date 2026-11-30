@@ -42,7 +42,7 @@ import signal
 import subprocess
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 resources = Path(sys.argv[1])
@@ -74,8 +74,11 @@ def next_url():
 try:
     first = next_url()
     with opener.open(first, timeout=5) as page:
-        if page.status != 200 or not page.read():
+        if page.status != 200 or b'href="/favicon.ico"' not in page.read():
             raise RuntimeError("Packaged browser view unavailable")
+    with opener.open(urljoin(first, "/favicon.ico"), timeout=5) as icon:
+        if icon.headers.get_content_type() != "image/x-icon" or icon.read(4) != bytes([0, 0, 1, 0]):
+            raise RuntimeError("Packaged favicon unavailable")
     host.send_signal(signal.SIGUSR1)
     if first == next_url():
         raise RuntimeError("Host did not rotate the pairing link")
