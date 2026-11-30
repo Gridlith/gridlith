@@ -4,6 +4,8 @@ Gridlith is a read-only monitor for work across agent orchestrators. Its core re
 
 ## Standalone demo
 
+For setup from a fresh checkout and a guided task inspection, follow [Your first Gridlith session](docs/getting-started.md).
+
 With the pinned toolchain installed, run:
 
 ```sh
