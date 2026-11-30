@@ -6,6 +6,7 @@ const files = new Map(
     '/app.mjs': 'app.mjs',
     '/fixture.mjs': 'fixture.mjs',
     '/live-view.mjs': 'live-view.mjs',
+    '/portfolio.mjs': 'portfolio.mjs',
     '/style.css': 'style.css',
     '/core/index.js': '../core/dist/index.js',
     '/core/domain.js': '../core/dist/domain.js',
@@ -14,12 +15,14 @@ const files = new Map(
   }),
 );
 export async function sendAsset(req, res, live = false) {
-  const root = live ? '/paperclip' : '/';
-  const file = req.url === root ? 'index.html' : files.get(req.url);
+  const root = live || '/';
+  const file =
+    req.url === root ? (root === '/portfolio' ? 'portfolio.html' : 'index.html') : files.get(req.url);
   if (
     !file ||
     req.method !== 'GET' ||
     (live && file === 'fixture.mjs') ||
+    (root !== '/portfolio' && file === 'portfolio.mjs') ||
     (!live && file === 'live-view.mjs')
   )
     return res.writeHead(404).end();

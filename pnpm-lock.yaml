@@ -78,6 +78,9 @@ importers:
       '@gridlith/paperclip':
         specifier: workspace:*
         version: link:../paperclip
+      '@gridlith/paradev':
+        specifier: workspace:*
+        version: link:../paradev
 
 packages:
 

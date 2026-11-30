@@ -51,4 +51,22 @@ node packages/reference-ui/paperclip-serve.mjs /path/to/your-local-config.json
 
 To inspect the same authorized Paperclip projects from a terminal controller or Push 2, use the [live controller host](../packages/paperclip/README.md#send-a-live-project-to-the-terminal-or-push-2) with the same local configuration.
 
-To try the controller with a fictional task, start `node packages/bridge/dist/demo.js` from the built checkout in one terminal. In a second terminal at the repository root, start `node packages/push2/cli.mjs <bridge-url>`, replacing `<bridge-url>` with the address the bridge printed. Enter its one-use code when prompted. The terminal simulator displays the bridge’s own synthetic task, **Review the sample**. Press **Enter** to select it. Press **q** to quit the client, then **Ctrl+C** in the bridge terminal. For physical pads on macOS, follow the [Push 2 User port setup](../packages/push2/README.md).
+To try the controller with a fictional task, start `node packages/bridge/dist/demo.js` from the built checkout in one terminal. Open a second terminal at the repository root and select the pinned Node version in that shell.
+
+```sh
+nvm use
+node --version
+```
+
+After confirming `v22.23.1`, run `node packages/push2/cli.mjs <bridge-url>` with the address the bridge printed in place of `<bridge-url>`. Enter its one-use code when prompted. The terminal simulator displays the bridge’s own synthetic task, **Review the sample**. Press **Enter** to select it. Press **q** to quit the client, then **Ctrl+C** in the bridge terminal. For physical pads on macOS, follow the [Push 2 User port setup](../packages/push2/README.md).
+
+## View several sources together
+
+Copy the [example portfolio configuration](../packages/reference-ui/portfolio.example.json) to a local file. Set each source's label, installation address and identifiers. For Paradev, use the local host's origin, project and workspace UUIDs and the viewer's stable principal ID. The label appears in the browser. Put each viewer's authorized read credential in the environment variable named by that entry. Use a separate configuration and host process for each viewer. Give the pairing link only to the viewer authorized for every configured source. The Paradev host key may authorize more than this adapter's single workspace read. Keep credential values in your credential manager or environment and out of the JSON file. Restart the host and pair again if you change a viewer or credential.
+
+```sh
+pnpm run build
+node packages/reference-ui/portfolio-serve.mjs path/to/portfolio.json
+```
+
+Open the one-use link in the terminal. **All providers** shows the configured sources together. Expand a Paperclip project to see its tasks and attention. Choose a source in **Provider** to focus on it. Paradev reports the authorized workspace name and explicitly identifies unavailable task and run data. The refresh button rereads the selected sources, and each source expires or recovers independently. Close the host with **Ctrl+C**.

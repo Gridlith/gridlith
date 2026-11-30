@@ -1,9 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pair into tab memory only. The fragment is removed before the first API request.
-export function connectLiveView({ show, clear }) {
-  let code = location.hash.slice(1);
+export function pairingCode() {
+  const code = location.hash.slice(1);
   history.replaceState(null, '', location.pathname);
-  let token,
+  return code;
+}
+async function post(path, bearer, signal) {
+  return fetch(path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${bearer}` },
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    signal,
+  });
+}
+export async function pairTab(code, signal) {
+  if (!code) return null;
+  const response = await post('/session/pair', code, signal);
+  if (!response.ok) return null;
+  const result = await response.json();
+  return typeof result.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(result.token) ? result : null;
+}
+export function connectLiveView({
+  show,
+  clear,
+  credential,
+  path = '/session/snapshot',
+  source = 'Paperclip',
+  interactionRoot = document,
+}) {
+  let code = credential ? undefined : pairingCode();
+  let token = credential,
     request,
     validUntil = 0,
     expiry,
@@ -13,16 +41,6 @@ export function connectLiveView({ show, clear }) {
     validUntil = 0;
     clearTimeout(expiry);
     clear(message);
-  }
-  async function post(path, bearer, signal) {
-    return fetch(path, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${bearer}` },
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal,
-    });
   }
   async function refresh() {
     if (document.hidden || request) return;
@@ -34,19 +52,15 @@ export function connectLiveView({ show, clear }) {
       if (!token && code) {
         const pairing = code;
         code = undefined;
-        const response = await post('/session/pair', pairing, signal);
-        if (response.ok) {
-          const result = await response.json();
-          if (generation !== revision) return;
-          if (typeof result.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(result.token))
-            token = result.token;
-        }
+        const result = await pairTab(pairing, signal);
+        if (generation !== revision) return;
+        token = result?.token;
       }
       if (!token) {
         reset('Open a new pairing link from the local operator.');
         return;
       }
-      const response = await post('/session/snapshot', token, signal);
+      const response = await post(path, token, signal);
       if (generation !== revision) return;
       if (response.status === 401) {
         token = undefined;
@@ -62,12 +76,12 @@ export function connectLiveView({ show, clear }) {
         data.validUntil > Date.now() + 15000
       )
         throw new Error();
-      show(data.snapshot, data.sourceOrigin);
+      show(data.snapshot, data.sourceOrigin, data);
       validUntil = data.validUntil;
       clearTimeout(expiry);
       expiry = setTimeout(expireView, Math.max(0, validUntil - Date.now()));
     } catch {
-      if (generation === revision) reset('Paperclip unavailable. Refresh to check access.');
+      if (generation === revision) reset(`${source} unavailable. Refresh to check access.`);
     } finally {
       if (generation === revision) {
         request = undefined;
@@ -80,18 +94,22 @@ export function connectLiveView({ show, clear }) {
     request?.abort();
     request = undefined;
     clearTimeout(retry);
-    reset('Refresh to confirm Paperclip access.');
+    reset(`Refresh to confirm ${source} access.`);
   }
   function expireView() {
     conceal();
     void refresh();
   }
   function checkAge(event) {
-    if (validUntil && Date.now() >= validUntil) {
-      event?.preventDefault();
-      event?.stopImmediatePropagation();
-      expireView();
+    if (!validUntil || (!document.hidden && Date.now() < validUntil)) return;
+    if (event.composedPath().includes(interactionRoot)) {
+      event.preventDefault();
+      // Other sources on this document must still get their own expiry checks.
+      if (interactionRoot === document) event.stopImmediatePropagation();
+      else event.stopPropagation();
     }
+    if (document.hidden) conceal();
+    else expireView();
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) conceal();
@@ -101,7 +119,8 @@ export function connectLiveView({ show, clear }) {
   addEventListener('pageshow', (event) => {
     if (event.persisted) void refresh();
   });
-  for (const event of ['pointerdown', 'keydown', 'click']) document.addEventListener(event, checkAge, true);
+  for (const event of ['pointerdown', 'keydown', 'click', 'change'])
+    document.addEventListener(event, checkAge, true);
   void refresh();
   return refresh;
 }
