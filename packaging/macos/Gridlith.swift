@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
 import Security
+import CryptoKit
 
 // URLComponents can expose an IPv6 literal with or without URI brackets.
 func isLoopbackHost(_ host: String) -> Bool {
@@ -96,7 +97,130 @@ enum Vault {
     }
 }
 
-final class Launcher: NSObject, NSApplicationDelegate {
+struct LocalViewerKey {
+    let home: URL
+    let name: String
+    static let directory = ".gridlith-viewer-keys"
+    static let failure = LauncherError.message("Cannot use the local viewer key. Check ~/.gridlith-viewer-keys (0700) and its owner-only key files (0600), or enter a replacement key.")
+    static let maxBytes = 8192 * 4
+
+    static func validToken(_ value: String) -> Bool {
+        !value.isEmpty && value.utf16.count <= 8192 && !value.unicodeScalars.contains {
+            CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }
+    }
+
+    init(_ settings: Settings, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
+        try settings.validate()
+        guard var parts = URLComponents(string: settings.origin),
+              let host = parts.host?.lowercased() else { throw Self.failure }
+        parts.host = host
+        if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) {
+            parts.port = nil
+        }
+        guard let origin = parts.string else { throw Self.failure }
+        let identity = [origin, settings.companyId, settings.projectId, settings.userId]
+            .map { "\($0.utf8.count):\($0)" }.joined()
+        name = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        self.home = home
+    }
+
+    var preference: String { "localViewerKey." + name }
+
+    private func withDirectory<T>(create: Bool, ifMissing: (() -> T)? = nil, _ body: (Int32) throws -> T) throws -> T {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let parent = open(home.path, flags)
+        guard parent >= 0 else { throw Self.failure }
+        defer { close(parent) }
+        if create && mkdirat(parent, Self.directory, 0o700) != 0 && errno != EEXIST { throw Self.failure }
+        let dir = openat(parent, Self.directory, flags)
+        guard dir >= 0 else {
+            if errno == ENOENT, let ifMissing { return ifMissing() }
+            throw Self.failure
+        }
+        defer { close(dir) }
+        var info = stat()
+        guard fstat(dir, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o7777 == 0o700 else {
+            throw Self.failure
+        }
+        return try body(dir)
+    }
+
+    private func validFile(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFREG && info.st_uid == getuid() &&
+            info.st_mode & 0o7777 == 0o600 && info.st_nlink == 1 &&
+            info.st_size > 0 && info.st_size <= Self.maxBytes
+    }
+
+    private func inspect(_ dir: Int32, allowMissing: Bool = false) throws {
+        var info = stat()
+        if fstatat(dir, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            if allowMissing && errno == ENOENT { return }
+            throw Self.failure
+        }
+        guard validFile(info) else { throw Self.failure }
+    }
+
+    func load() throws -> String {
+        try withDirectory(create: false) { dir in
+            let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { throw Self.failure }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? file.close() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, validFile(info),
+                  let data = try file.read(upToCount: Self.maxBytes + 1), data.count == info.st_size,
+                  let value = String(data: data, encoding: .utf8), Self.validToken(value) else { throw Self.failure }
+            return value
+        }
+    }
+
+    func save(_ token: String) throws {
+        let bytes = Data(token.utf8)
+        guard Self.validToken(token), bytes.count <= Self.maxBytes else { throw Self.failure }
+        try withDirectory(create: true) { dir in
+            try inspect(dir, allowMissing: true)
+            let temp = UUID().uuidString
+            let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw Self.failure }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? file.close(); unlinkat(dir, temp, 0) }
+            try file.write(contentsOf: bytes)
+            try file.synchronize()
+            guard renameat(dir, temp, dir, name) == 0 else { throw Self.failure }
+        }
+    }
+
+    func remove() throws {
+        try withDirectory(create: false, ifMissing: {}) { dir in
+            try inspect(dir, allowMissing: true)
+            guard unlinkat(dir, name, 0) == 0 || errno == ENOENT else { throw Self.failure }
+        }
+    }
+
+    func resolve(useLocal: Bool, entered: String, defaults: UserDefaults = .standard,
+                 readKeychain: () throws -> String, saveKeychain: (String) throws -> Void) throws -> String {
+        let wasLocal = defaults.bool(forKey: preference)
+        let token: String
+        if !entered.isEmpty { token = entered }
+        else if wasLocal { token = try load() }
+        else { token = try readKeychain() }
+        guard Self.validToken(token) else { throw LauncherError.message("Enter a valid viewer key without whitespace.") }
+        if useLocal {
+            if !wasLocal || !entered.isEmpty { try save(token) }
+            if !wasLocal { defaults.set(true, forKey: preference) }
+        } else {
+            if wasLocal || !entered.isEmpty { try saveKeychain(token) }
+            if wasLocal {
+                try remove()
+                defaults.removeObject(forKey: preference)
+            }
+        }
+        return token
+    }
+}
+
+final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let status = NSTextField(wrappingLabelWithString: "Starting…")
     let deviceMessage = NSTextField(wrappingLabelWithString: "")
     lazy var deviceButton = button("Connect Push 2", #selector(toggleDevice))
@@ -111,6 +235,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
     var imported: Settings?
     let document = NSTextField()
     let key = NSSecureTextField()
+    let localKey = NSButton(checkboxWithTitle: "Store key as plaintext in a private file on this Mac", target: nil, action: nil)
     var menuItem: NSStatusItem!
     var host: Process?
     var nextStart: (() -> Void)?
@@ -146,8 +271,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
         grid.column(at: 0).xPlacement = .trailing
         origin.widthAnchor.constraint(equalToConstant: 295).isActive = true
         body.addArrangedSubview(grid)
+        for field in [origin, company, project, viewer] { field.delegate = self }
         document.placeholderString = "Optional HTTPS link"
         key.placeholderString = "Leave blank to use this project’s saved key"
+        body.addArrangedSubview(localKey)
         body.addArrangedSubview(NSStackView(views: [button("Import project settings…", #selector(importSettings)),
             button("Open Paperclip project", #selector(real))]))
         window.contentView = body
@@ -193,16 +320,16 @@ final class Launcher: NSObject, NSApplicationDelegate {
         replace { self.start(settings: nil, token: nil) }
     }
 
-    func settings() throws -> Settings {
+    func settings(storageScopeOnly: Bool = false) throws -> Settings {
         var normalized = origin.stringValue
         if normalized.hasSuffix("/") { normalized.removeLast() }
         let sameProject = imported?.origin == normalized && imported?.companyId == company.stringValue
             && imported?.projectId == project.stringValue
         let s = Settings(origin: normalized, companyId: company.stringValue, projectId: project.stringValue,
-                         issueId: issue.stringValue, userId: viewer.stringValue,
-                         docsUrl: document.stringValue.isEmpty ? nil : document.stringValue,
-                         companyPrefix: sameProject ? imported?.companyPrefix : nil,
-                         interactionId: sameProject && imported?.issueId == issue.stringValue ? imported?.interactionId : nil)
+                         issueId: storageScopeOnly ? "scope" : issue.stringValue, userId: viewer.stringValue,
+                         docsUrl: storageScopeOnly || document.stringValue.isEmpty ? nil : document.stringValue,
+                         companyPrefix: !storageScopeOnly && sameProject ? imported?.companyPrefix : nil,
+                         interactionId: !storageScopeOnly && sameProject && imported?.issueId == issue.stringValue ? imported?.interactionId : nil)
         try s.validate()
         return s
     }
@@ -212,7 +339,14 @@ final class Launcher: NSObject, NSApplicationDelegate {
         origin.stringValue = s.origin; company.stringValue = s.companyId
         project.stringValue = s.projectId; issue.stringValue = s.issueId; viewer.stringValue = s.userId
         document.stringValue = s.docsUrl ?? ""; key.stringValue = ""
+        updateStorageChoice()
     }
+
+    func updateStorageChoice() {
+        localKey.state = (try? LocalViewerKey(settings(storageScopeOnly: true))).map { UserDefaults.standard.bool(forKey: $0.preference) } == true ? .on : .off
+    }
+
+    func controlTextDidChange(_ notification: Notification) { updateStorageChoice() }
 
     @objc func importSettings() {
         let panel = NSOpenPanel()
@@ -234,8 +368,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
     @objc func real() {
         do {
             let s = try settings()
-            let token = key.stringValue.isEmpty ? try Vault.load(s.account) : key.stringValue
-            if !key.stringValue.isEmpty { try Vault.save(token, account: s.account); key.stringValue = "" }
+            let store = try LocalViewerKey(s)
+            let token = try store.resolve(useLocal: localKey.state == .on, entered: key.stringValue,
+                readKeychain: { try Vault.load(s.account) }, saveKeychain: { try Vault.save($0, account: s.account) })
+            key.stringValue = ""
             try s.save()
             UserDefaults.standard.set(true, forKey: "startPaperclip")
             replace { self.start(settings: s, token: token) }
@@ -370,11 +506,16 @@ func provision(_ path: String) throws {
         throw LauncherError.message("Local provisioning requires a loopback origin and viewer key.")
     }
     SecKeychainSetUserInteractionAllowed(false)
-    try Vault.save(token, account: settings.account)
+    let store = try LocalViewerKey(settings)
+    _ = try store.resolve(useLocal: false, entered: token,
+        readKeychain: { try Vault.load(settings.account) }, saveKeychain: { try Vault.save($0, account: settings.account) })
     try settings.save()
     UserDefaults.standard.set(true, forKey: "startPaperclip")
     UserDefaults.standard.synchronize()
 }
+#if GRIDLITH_LOCAL_KEY_TESTS
+try verifyLocalViewerStorage()
+#else
 if CommandLine.arguments.count == 3 {
     let command = CommandLine.arguments[1], path = CommandLine.arguments[2]
     if command == "--check-project-settings" || command == "--provision-local-profile" {
@@ -401,3 +542,5 @@ let delegate = Launcher()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+
+#endif

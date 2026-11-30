@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+
+func verifyLocalViewerStorage() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "gridlith-key-test-" + UUID().uuidString
+    let prefs = UserDefaults(suiteName: suite)!
+    let fm = FileManager.default
+    try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? fm.removeItem(at: root); prefs.removePersistentDomain(forName: suite) }
+    func store(_ origin: String = "https://example.org", _ company: String = "company",
+               _ project: String = "one", _ user: String = "viewer") throws -> LocalViewerKey {
+        try LocalViewerKey(Settings(origin: origin, companyId: company, projectId: project,
+            issueId: "issue", userId: user, docsUrl: nil, companyPrefix: nil, interactionId: nil), home: root)
+    }
+    let local = try store()
+    let equivalents = try store("https://EXAMPLE.org:443")
+    precondition(local.name == equivalents.name)
+    _ = try store("http://[::1]:3100")
+    for other in try [store("https://other.example.org"), store("https://example.org:3000"),
+                      store("https://example.org", "other"), store("https://example.org", "company", "two"),
+                      store("https://example.org", "company", "one", "other")] {
+        precondition(local.name != other.name)
+    }
+    var reads = 0, saves = 0
+    var vaultKey = "synthetic-one"
+    func resolve(_ requested: Bool, _ entered: String = "") throws -> String {
+        try local.resolve(useLocal: requested, entered: entered, defaults: prefs,
+            readKeychain: { reads += 1; return vaultKey },
+            saveKeychain: { saves += 1; vaultKey = $0 })
+    }
+    func rejects(_ block: () throws -> Void) {
+        do { try block(); preconditionFailure("Unsafe or missing input accepted") } catch {}
+    }
+    let dir = root.appendingPathComponent(LocalViewerKey.directory)
+    let file = dir.appendingPathComponent(local.name)
+    let other = root.appendingPathComponent("unrelated")
+    try Data("untouched".utf8).write(to: other)
+    func verify(_ expected: String, _ block: () throws -> String) throws {
+        let actual = try block()
+        precondition(actual == expected)
+    }
+    try verify(vaultKey) { try resolve(false) }
+    precondition(!fm.fileExists(atPath: dir.path))
+    try verify(vaultKey) { try resolve(true) }
+    try verify(vaultKey) { try resolve(true) }
+    precondition(reads == 2 && saves == 0 && prefs.bool(forKey: local.preference))
+    let folderMode = try fm.attributesOfItem(atPath: dir.path)[.posixPermissions] as? Int
+    let fileMode = try fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+    precondition(folderMode == 0o700 && fileMode == 0o600)
+    try verify("synthetic-two") { try resolve(true, "synthetic-two") }
+    try verify("synthetic-two") { try resolve(false) }
+    precondition(reads == 2 && saves == 1 && !prefs.bool(forKey: local.preference) && !fm.fileExists(atPath: file.path))
+    try verify("synthetic-three") { try resolve(true, "synthetic-three") }
+    precondition(reads == 2 && saves == 1)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    rejects { _ = try resolve(true) }
+    rejects { _ = try resolve(true, "synthetic-four") }
+    try fm.removeItem(at: file)
+    rejects { _ = try resolve(true) }
+    try verify("replacement") { try resolve(false, "replacement") }
+    try verify("synthetic-three") { try resolve(true, "synthetic-three") }
+    try Data("broken key".utf8).write(to: file)
+    rejects { _ = try resolve(true) }
+    try fm.removeItem(at: file)
+    try fm.createSymbolicLink(at: file, withDestinationURL: other)
+    rejects { _ = try resolve(true) }
+    rejects { _ = try resolve(true, "synthetic-four") }
+    try fm.removeItem(at: file)
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    rejects { _ = try resolve(true, "synthetic-four") }
+    try fm.removeItem(at: dir)
+    try verify("replacement") { try resolve(false, "replacement") }
+    try fm.createSymbolicLink(at: dir, withDestinationURL: root)
+    rejects { _ = try resolve(true, "synthetic-four") }
+    let unchanged = try String(contentsOf: other, encoding: .utf8)
+    precondition(unchanged == "untouched" && reads == 2 && saves == 3)
+    print("Private local storage checks passed.")
+}
