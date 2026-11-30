@@ -4,7 +4,7 @@ Use the session matrix to find work that needs your attention and inspect its ev
 
 ## Review questions from the Apple Silicon app
 
-Open the locally built Gridlith installer, then open **Gridlith** from Applications. Choose the demo for practice or configure your Paperclip viewer and the issue containing a question addressed to you. The app opens a paired Session matrix and connects the Push 2 User port and display. Both surfaces show the same selected task. Select an option to preview it, then confirm the answer or cancel. Turn the first encoder to scroll. The Focus and Docs actions open the selected source or configured project document on your Mac. [Installer and source settings](../packaging/macos/README.md) · [Device controls](../packages/push2/review-device/README.md)
+Open the locally built Gridlith installer, then open **Gridlith** from Applications. Choose the demo for practice or configure your Paperclip viewer and the issue containing a question addressed to you. The app opens a paired Session matrix and connects the Push 2 User port and display. Both surfaces show the same selected task. Press a choice to see its answer beneath the question. Press another choice to compare. The upper-right Confirm button submits the selected answer. To try scrolling, open the demo, select **Choose a hardware test path**, and press the second choice below the display. Turn the first encoder until you reach “End of walkthrough.” The Focus and Docs actions open the selected source or configured project document on your Mac. [Installer and source settings](../packaging/macos/README.md) · [Device controls](../packages/push2/review-device/README.md)
 
 ## Start the app
 

@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 import { snapshot } from '../fixture.mjs';
+
+// The first lit pad provides a repeatable scroll check for the physical display.
+const scrollQuestion = {
+  id: 'walkthrough-review',
+  title: 'Choose a hardware test path',
+  text: 'Which path should the operator take when checking the Session matrix?',
+  options: [
+    { id: 'quick', label: 'Check the first bank of pads.' },
+    {
+      id: 'walkthrough',
+      label: [
+        'Walk through the full handoff. Start with the first bank of pads and select the task that needs a decision.',
+        'Read the latest question on the display. Turn the first encoder slowly to follow this answer line by line.',
+        'Compare the available choices and return to this one. The pad should still point to the same task, and the question title should stay in place.',
+        'Open the supporting document on the Mac and check the proposed change against the project brief. Then return to the controller and find the item again.',
+        'Before handing the work over, read the selected answer to the end. Confirm only when it says what you intend to record.',
+        'End of walkthrough.',
+      ].join(' '),
+    },
+  ],
+};
 export function createDemo() {
   const entities = snapshot().entities;
   const answered = new Set();
   return {
     async list() {
-      return entities
+      const tasks = entities
         .filter((e) => e.type === 'task')
         .map((task) => {
           const project = entities.find((e) => e.id === task.projectId);
@@ -38,6 +59,16 @@ export function createDemo() {
                   : `Latest task status: ${task.status}`),
           };
         });
+      if (!answered.has(scrollQuestion.id)) {
+        tasks.unshift({
+          ...scrollQuestion,
+          projectId: tasks[0].projectId,
+          projectName: tasks[0].projectName,
+          status: 'review',
+          revision: '1',
+        });
+      }
+      return tasks;
     },
     async answer({ id, revision, optionId }) {
       const item = (await this.list()).find((i) => i.id === id);
