@@ -235,7 +235,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var imported: Settings?
     let document = NSTextField()
     let key = NSSecureTextField()
-    let localKey = NSButton(checkboxWithTitle: "Store key as plaintext in a private file on this Mac", target: nil, action: nil)
+    var hasPendingStorageChoice = false
+    lazy var localKey = NSButton(checkboxWithTitle: "Store key as plaintext in a private file on this Mac", target: self, action: #selector(storageChoiceChanged))
     var menuItem: NSStatusItem!
     var host: Process?
     var nextStart: (() -> Void)?
@@ -339,10 +340,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         origin.stringValue = s.origin; company.stringValue = s.companyId
         project.stringValue = s.projectId; issue.stringValue = s.issueId; viewer.stringValue = s.userId
         document.stringValue = s.docsUrl ?? ""; key.stringValue = ""
+        hasPendingStorageChoice = false
         updateStorageChoice()
     }
 
+    @objc func storageChoiceChanged() { hasPendingStorageChoice = true }
+
     func updateStorageChoice() {
+        guard !hasPendingStorageChoice else { return }
         localKey.state = (try? LocalViewerKey(settings(storageScopeOnly: true))).map { UserDefaults.standard.bool(forKey: $0.preference) } == true ? .on : .off
     }
 
@@ -373,6 +378,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 readKeychain: { try Vault.load(s.account) }, saveKeychain: { try Vault.save($0, account: s.account) })
             key.stringValue = ""
             try s.save()
+            hasPendingStorageChoice = false
             UserDefaults.standard.set(true, forKey: "startPaperclip")
             replace { self.start(settings: s, token: token) }
         } catch { status.stringValue = error.localizedDescription }

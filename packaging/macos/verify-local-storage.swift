@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import AppKit
 import Foundation
 
 func verifyLocalViewerStorage() throws {
@@ -75,5 +76,21 @@ func verifyLocalViewerStorage() throws {
     rejects { _ = try resolve(true, "synthetic-four") }
     let unchanged = try String(contentsOf: other, encoding: .utf8)
     precondition(unchanged == "untouched" && reads == 2 && saves == 3)
-    print("Private local storage checks passed.")
+    _ = NSApplication.shared
+    let launcher = Launcher()
+    let form = Settings(origin: "https://example.org", companyId: UUID().uuidString, projectId: "form",
+                        issueId: "issue", userId: "viewer", docsUrl: nil, companyPrefix: nil, interactionId: nil)
+    launcher.populate(form)
+    precondition(launcher.localKey.state == .off)
+    launcher.localKey.performClick(nil)
+    precondition(launcher.localKey.state == .on)
+    launcher.viewer.stringValue = ""
+    let edit = Notification(name: NSControl.textDidChangeNotification, object: launcher.viewer)
+    launcher.controlTextDidChange(edit)
+    launcher.viewer.stringValue = "updated"
+    launcher.controlTextDidChange(edit)
+    precondition(launcher.localKey.state == .on)
+    launcher.populate(form)
+    precondition(launcher.localKey.state == .off)
+    print("Private local storage and form choice checks passed.")
 }
