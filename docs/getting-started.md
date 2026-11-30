@@ -1,6 +1,6 @@
 # Your first Gridlith session
 
-Use the session matrix to find work that needs your attention and inspect its evidence. The standalone demo opens a fictional studio with ten projects and 100 tasks. You need Git, a terminal and a web browser. The demo runs on your computer without an account, provider credentials or a hardware controller.
+Use the session matrix to find work that needs your attention and inspect its evidence. The standalone demo opens a fictional studio with ten projects and 100 tasks. The installed live queue reads the selected Paperclip project. You need Git, a terminal and a web browser. The demo runs on your computer without an account, provider credentials or a hardware controller.
 
 ## Review questions from the Apple Silicon app
 
