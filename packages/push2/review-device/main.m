@@ -34,10 +34,10 @@ static const uint8_t buttons[]={20,21,22,23,24,25,26,27,44,45,46,47,62,63,102,10
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
-static unsigned nextPaletteEntry;
-static const uint8_t measuredRegularRed=4; // Observed 172/31/0 on Push 2.
-static uint8_t regularRed=4;
-static int redDistance;
+enum { RegularPad = 128 }; // Internal marker outside the 7-bit palette.
+static uint64_t regularPads, unreadPads, litPads, pulseEpoch;
+static dispatch_source_t pulseTimer;
+static bool pulseFailed;
 static const char endpointName[] = "Ableton Push 2 User Port";
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)/1e9; }
@@ -92,21 +92,6 @@ static void report(NSString *status, NSString *reason) {
     }
 }
 
-// Called under guard on a complete SysEx message, before the input parser consumes EOX.
-static void inspectPaletteReply(const MidiInput *input) {
-    const uint8_t prefix[]={0xf0,0,0x21,0x1d,1,1,4};
-    const uint8_t *v=input->sysex;
-    if (input->sysex_size!=16 || memcmp(v,prefix,sizeof prefix) || !v[7]) return;
-    for (unsigned i=9;i<16;i+=2) if (v[i]>1) return;
-    int r=v[8]+128*v[9], g=v[10]+128*v[11], b=v[12]+128*v[13];
-    if (!r || r>=255 || 5*g>r || 5*b>r) return;
-    int distance=(r-179)*(r-179)+g*g+b*b;
-    if (distance<redDistance) {
-        redDistance=distance;
-        regularRed=v[7];
-    }
-}
-
 static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
     (void)unused;
     @autoreleasepool {
@@ -118,7 +103,6 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                     uint8_t byte = packet->data[j], code=0;
                     bool complete = byte<128 && parser.has_first_data && !parser.sysex_size;
                     uint8_t key = parser.first_data, status = parser.status;
-                    if (byte==0xf7 && mode==MIDI_OWN_USER) inspectPaletteReply(&parser);
                     MidiEvent event = midi_input_byte(&parser,byte,&code);
                     if (event == MIDI_MODE) {
                         mode = midi_observe_mode(mode,code);
@@ -154,12 +138,62 @@ static bool userWrite(const uint8_t *bytes,unsigned size) {
     @synchronized(guard) { return mode==MIDI_OWN_USER && midiWrite(bytes,size); }
 }
 
+// These operations run under guard. No MIDI event is timestamped into the future.
+static void stopPulse(void) {
+    pulseEpoch++;
+    if (pulseTimer) dispatch_source_cancel(pulseTimer);
+    pulseTimer=nil;
+    regularPads=unreadPads=litPads=0;
+}
+
+static uint64_t pulseStep(uint64_t t,LEDWrite write) {
+    const uint64_t period=7000000, onTime=6000000, halfBlink=1000000000;
+    uint64_t phase=t%period;
+    uint64_t visible=((t/halfBlink)%2) ? regularPads & ~unreadPads : regularPads;
+    uint64_t on=phase<onTime ? visible : 0;
+    uint64_t changed=(on ^ litPads) & regularPads;
+    uint8_t bytes[64*3];
+    unsigned length=0;
+    while (changed) {
+        unsigned i=__builtin_ctzll(changed);
+        bytes[length++]=0x90;
+        bytes[length++]=36+i;
+        bytes[length++]=(on & (UINT64_C(1)<<i)) ? 127 : 0;
+        changed &= changed-1;
+    }
+    if (length && !write(bytes,length)) return 0;
+    litPads=on;
+    uint64_t untilBlink=halfBlink-(t%halfBlink);
+    if (!visible) return untilBlink;
+    uint64_t untilEdge=(phase<onTime ? onTime : period)-phase;
+    return unreadPads ? MIN(untilEdge,untilBlink) : untilEdge;
+}
+
+static void armPulse(LEDWrite write) {
+    uint64_t epoch=++pulseEpoch;
+    pulseTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,
+                                       dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0));
+    dispatch_source_set_event_handler(pulseTimer,^{
+        @synchronized(guard) {
+            if (epoch!=pulseEpoch || mode!=MIDI_OWN_USER || stopping) return;
+            uint64_t t=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+            uint64_t delay=pulseStep(t,write);
+            if (!delay) { stopPulse(); pulseFailed=true; return; }
+            // Wake for the next absolute edge. Missed edges are skipped after stalls.
+            uint64_t spent=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-t;
+            int64_t remaining=delay>spent ? delay-spent : 1;
+            dispatch_source_set_timer(pulseTimer,dispatch_time(DISPATCH_TIME_NOW,remaining),DISPATCH_TIME_FOREVER,0);
+        }
+    });
+    dispatch_source_set_timer(pulseTimer,DISPATCH_TIME_NOW,DISPATCH_TIME_FOREVER,0);
+    dispatch_resume(pulseTimer);
+}
+
 static void resetLEDs(void) {
     memset(padLEDs,0xff,sizeof padLEDs);
     memset(buttonLEDs,0xff,sizeof buttonLEDs);
     animationRunning=false;
-    nextPaletteEntry=0;
-    @synchronized(guard) { regularRed=measuredRegularRed; redDistance=INT_MAX; }
+    @synchronized(guard) { stopPulse(); pulseFailed=false; }
 }
 
 static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LEDWrite write) {
@@ -171,31 +205,48 @@ static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LE
 }
 
 static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
-    // A nil frame releases only LEDs initialized during this ownership.
-    bool blinking=false;
-    uint8_t dimRed;
-    @synchronized(guard) { dimRed=regularRed; }
-    for (unsigned i=0;i<64;i++) {
-        if (!frame && padLEDs[i]==UINT16_MAX) continue;
-        uint16_t light=frame ? padLight(frame,36+i,dimRed) : 0;
-        blinking |= (light>>8)!=0;
-        if (!updateLED(0x90,36+i,light,&padLEDs[i],write)) return false;
+    @synchronized(guard) {
+        bool blinking=false;
+        uint64_t regular=0,unread=0;
+        for (unsigned i=0;i<64;i++) {
+            if (!frame && padLEDs[i]==UINT16_MAX) continue;
+            uint16_t light=frame ? padLight(frame,36+i,RegularPad) : 0;
+            uint64_t bit=UINT64_C(1)<<i;
+            if ((light&255)==RegularPad) {
+                regular |= bit;
+                if (light>>8) unread |= bit;
+                if (padLEDs[i]!=light) {
+                    if (!write((const uint8_t[]){0x90,36+i,127},3)) return false;
+                    litPads |= bit;
+                    padLEDs[i]=light;
+                }
+            } else {
+                blinking |= (light>>8)!=0;
+                if (!updateLED(0x90,36+i,light,&padLEDs[i],write)) return false;
+            }
+        }
+        bool changed=regularPads!=regular || unreadPads!=unread;
+        regularPads=regular; unreadPads=unread; litPads &= regular;
+        if (!regular && pulseTimer) stopPulse();
+        if (regular && !pulseTimer) armPulse(write);
+        else if (regular && changed)
+            dispatch_source_set_timer(pulseTimer,DISPATCH_TIME_NOW,DISPATCH_TIME_FOREVER,0);
+        for (unsigned i=0;i<sizeof buttons;i++) {
+            if (!frame && buttonLEDs[i]==UINT16_MAX) continue;
+            uint8_t light=frame ? buttonColor(frame,buttons[i]) : 0;
+            if (!updateLED(0xb0,buttons[i],light,&buttonLEDs[i],write)) return false;
+        }
+        if (blinking!=animationRunning) {
+            if (!write((const uint8_t[]){blinking ? 0xfa : 0xfc},1)) return false;
+            animationRunning=blinking;
+            nextClock=now();
+        }
+        return true;
     }
-    for (unsigned i=0;i<sizeof buttons;i++) {
-        if (!frame && buttonLEDs[i]==UINT16_MAX) continue;
-        uint8_t light=frame ? buttonColor(frame,buttons[i]) : 0;
-        if (!updateLED(0xb0,buttons[i],light,&buttonLEDs[i],write)) return false;
-    }
-    if (blinking!=animationRunning) {
-        if (!write((const uint8_t[]){blinking ? 0xfa : 0xfc},1)) return false;
-        animationRunning=blinking;
-        nextClock=now();
-    }
-    return true;
 }
 
 static void detach(bool returnLive) {
-    @synchronized(guard) { shown=nil; }
+    @synchronized(guard) { shown=nil; stopPulse(); }
     usb_close();
     if (returnLive && ownership()==MIDI_OWN_USER && samePorts()) {
         updateLEDs(nil,userWrite);
@@ -272,14 +323,9 @@ static void updateDevice(void) {
         fprintf(stderr,"Push 2 released.\n");
         return;
     }
-    // Discover the current palette incrementally without changing colors shared with Live.
-    for (unsigned n=0;n<4 && nextPaletteEntry<128;n++,nextPaletteEntry++) {
-        uint8_t query[]={0xf0,0,0x21,0x1d,1,1,4,(uint8_t)nextPaletteEntry,0xf7};
-        if (!userWrite(query,sizeof query)) {
-            nextPaletteEntry=128; // Keep the best known red when palette queries fail.
-            break;
-        }
-    }
+    bool failed;
+    @synchronized(guard) { failed=pulseFailed; }
+    if (failed) { detach(true); report(@"error", @"midi_write"); return; }
     if (animationRunning && now()>=nextClock) {
         if (!userWrite((const uint8_t[]){0xf8},1)) {
             detach(true); report(@"error", @"midi_write"); return;

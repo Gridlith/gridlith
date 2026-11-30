@@ -25,7 +25,7 @@ static inline MidiOwnership midi_observe_mode(MidiOwnership state, uint8_t mode)
 }
 
 typedef struct {
-    uint8_t sysex[17]; // Includes room to distinguish a 16-byte palette reply from an overlong message.
+    uint8_t sysex[sizeof(user_mode_command)];
     size_t sysex_size;
     uint8_t status;
     uint8_t first_data;
