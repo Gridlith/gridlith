@@ -92,5 +92,24 @@ func verifyLocalViewerStorage() throws {
     precondition(launcher.localKey.state == .on)
     launcher.populate(form)
     precondition(launcher.localKey.state == .off)
-    print("Private local storage and form choice checks passed.")
+    precondition(launcher.projectQueue.state == .off && launcher.issue.isEnabled)
+    launcher.projectQueue.performClick(nil)
+    let queue = try launcher.settings()
+    precondition(!launcher.issue.isEnabled && queue.scope == "project" && queue.issueId == nil && queue.interactionId == nil)
+    let encodedQueue = try JSONEncoder().encode(queue)
+    let record = try JSONSerialization.jsonObject(with: encodedQueue) as? [String: Any]
+    precondition(record?["scope"] as? String == "project" && record?["issueId"] == nil && record?["interactionId"] == nil)
+    launcher.populate(queue)
+    precondition(launcher.projectQueue.state == .on && launcher.issue.stringValue.isEmpty)
+    launcher.projectQueue.performClick(nil)
+    rejects { _ = try launcher.settings() }
+    launcher.populate(form)
+    let pinned = try launcher.settings()
+    precondition(pinned.scope == nil && pinned.issueId == form.issueId)
+    var mixed = form
+    mixed.scope = "project"
+    rejects { try mixed.validate() }
+    mixed.scope = "unknown"
+    rejects { try mixed.validate() }
+    print("Private local storage and project scope checks passed.")
 }

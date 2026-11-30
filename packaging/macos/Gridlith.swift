@@ -12,17 +12,23 @@ struct Settings: Codable {
     let origin: String
     let companyId: String
     let projectId: String
-    let issueId: String
+    let issueId: String?
     let userId: String
     let docsUrl: String?
     let companyPrefix: String?
     let interactionId: String?
+    var scope: String? = nil
 
     func validate() throws {
+        switch scope {
+        case nil where issueId != nil: break
+        case "project" where issueId == nil && interactionId == nil: break
+        default: throw LauncherError.message("Choose a single issue or the project review queue.")
+        }
         guard let u = URLComponents(string: origin), let name = u.host, !name.isEmpty,
               u.user == nil, u.password == nil, u.query == nil, u.fragment == nil,
               u.path.isEmpty, u.scheme == "https" || (u.scheme == "http" && isLoopbackHost(name)),
-              ([companyId, projectId, issueId] + [companyPrefix, interactionId].compactMap { $0 }).allSatisfy({
+              ([companyId, projectId] + [issueId, companyPrefix, interactionId].compactMap { $0 }).allSatisfy({
                   $0.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"#, options: .regularExpression) != nil
               }),
               !userId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, userId.utf16.count <= 256,
@@ -225,12 +231,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let deviceMessage = NSTextField(wrappingLabelWithString: "")
     lazy var deviceButton = button("Connect Push 2", #selector(toggleDevice))
     lazy var deviceMenuItem = NSMenuItem(title: deviceButton.title, action: #selector(toggleDevice), keyEquivalent: "")
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 550),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 590),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     let origin = NSTextField(string: "http://127.0.0.1:3100")
     let company = NSTextField()
     let project = NSTextField()
     let issue = NSTextField()
+    lazy var projectQueue = NSButton(checkboxWithTitle: "Open the project-wide review queue",
+                                      target: self, action: #selector(scopeChanged))
     let viewer = NSTextField()
     var imported: Settings?
     let document = NSTextField()
@@ -272,6 +280,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         grid.column(at: 0).xPlacement = .trailing
         origin.widthAnchor.constraint(equalToConstant: 295).isActive = true
         body.addArrangedSubview(grid)
+        body.addArrangedSubview(projectQueue)
         for field in [origin, company, project, viewer] { field.delegate = self }
         document.placeholderString = "Optional HTTPS link"
         key.placeholderString = "Leave blank to use this project’s saved key"
@@ -326,19 +335,25 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         if normalized.hasSuffix("/") { normalized.removeLast() }
         let sameProject = imported?.origin == normalized && imported?.companyId == company.stringValue
             && imported?.projectId == project.stringValue
+        let queue = projectQueue.state == .on && !storageScopeOnly
         let s = Settings(origin: normalized, companyId: company.stringValue, projectId: project.stringValue,
-                         issueId: storageScopeOnly ? "scope" : issue.stringValue, userId: viewer.stringValue,
+                         issueId: queue ? nil : (storageScopeOnly ? "scope" : issue.stringValue), userId: viewer.stringValue,
                          docsUrl: storageScopeOnly || document.stringValue.isEmpty ? nil : document.stringValue,
                          companyPrefix: !storageScopeOnly && sameProject ? imported?.companyPrefix : nil,
-                         interactionId: !storageScopeOnly && sameProject && imported?.issueId == issue.stringValue ? imported?.interactionId : nil)
+                         interactionId: !storageScopeOnly && !queue && sameProject && imported?.issueId == issue.stringValue ? imported?.interactionId : nil,
+                         scope: queue ? "project" : nil)
         try s.validate()
         return s
     }
 
+    @objc func scopeChanged() { issue.isEnabled = projectQueue.state == .off }
+
     func populate(_ s: Settings) {
         imported = s
         origin.stringValue = s.origin; company.stringValue = s.companyId
-        project.stringValue = s.projectId; issue.stringValue = s.issueId; viewer.stringValue = s.userId
+        project.stringValue = s.projectId; issue.stringValue = s.issueId ?? ""; viewer.stringValue = s.userId
+        projectQueue.state = s.scope == "project" ? .on : .off
+        scopeChanged()
         document.stringValue = s.docsUrl ?? ""; key.stringValue = ""
         hasPendingStorageChoice = false
         updateStorageChoice()
@@ -364,8 +379,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 throw LauncherError.message("Choose a small project settings JSON file.")
             }
             let s = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: url))
+            try s.validate()
             populate(s)
-            _ = try settings()
             status.stringValue = "Check the imported settings, then open the project."
         } catch { status.stringValue = "Could not import project settings. Check the origin and source identifiers." }
     }
