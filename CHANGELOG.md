@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a read-only local Paradev workspace provider and command-line reader.
+
 - Added a local Paperclip controller host for read-only project monitoring with the terminal simulator or Push 2.
 
 - Added the versioned core package and the workspace checks for standalone consumers.
