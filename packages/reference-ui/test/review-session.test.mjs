@@ -116,3 +116,42 @@ test('definitive failures do not latch recovery or overwrite a later recorded an
     assert.doesNotMatch(session.frame().notice, /unverified|resent/i);
   }
 });
+
+test('switching choices replaces the preview and accepts only its latest confirmation', async () => {
+  const writes = [];
+  const question = {
+    id: 'q',
+    title: 'Pick',
+    text: '?',
+    revision: '1',
+    options: Array.from({ length: 7 }, (_, index) => ({
+      id: String(index),
+      label: index === 0 ? 'A long choice. '.repeat(64) : `Choice ${index}`,
+    })),
+  };
+  const session = createSession(
+    {
+      list: async () => (writes.length ? [] : [question]),
+      answer: async (answer) => writes.push(answer),
+    },
+    {},
+  );
+  await session.refresh();
+  const act = (event) => session.act({ frameKey: session.frame().frameKey, ...event });
+  await act({ type: 'option', index: 0 });
+  const originalFrame = session.frame();
+  for (let i = 0; i < 10; i++) await act({ type: 'scroll', delta: 1 });
+  assert.equal(session.frame().scroll, 10);
+  await act({ type: 'options', delta: 1 });
+  assert.equal(session.frame().pending.nonce, originalFrame.pending.nonce);
+  await act({ type: 'option', index: 0 });
+  const latestFrame = session.frame();
+  assert.equal(latestFrame.pending.optionId, '6');
+  assert.notEqual(latestFrame.pending.nonce, originalFrame.pending.nonce);
+  assert.equal(latestFrame.scroll, 0);
+  await act({ type: 'confirm', frameKey: originalFrame.frameKey, nonce: originalFrame.pending.nonce });
+  await act({ type: 'confirm', nonce: originalFrame.pending.nonce });
+  assert.equal(writes.length, 0);
+  await act({ type: 'confirm', nonce: latestFrame.pending.nonce });
+  assert.deepEqual(writes, [{ id: 'q', revision: '1', optionId: '6', confirmed: true }]);
+});

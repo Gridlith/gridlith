@@ -68,7 +68,7 @@ function render(frame) {
   const item = items.find((i) => i.id === state.selectedId);
   if (item) {
     detail.append(node('small', item.project), node('h2', item.title));
-    const body = node('pre', item.text);
+    const body = node('pre', pending ? `${item.text}\n\nSelected answer: ${pending.label}` : item.text);
     detail.append(body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
     const nav = node('aside', '');
@@ -79,16 +79,12 @@ function render(frame) {
       button('Open document', { type: 'docs' }, !item.canDocs),
     );
     detail.append(nav);
-    if (pending) {
-      detail.append(
-        node('p', `Submit “${pending.label}” for “${item.title}”?`),
-        button('Confirm answer', { type: 'confirm', nonce: pending.nonce }, state.submitting),
-        button('Cancel', { type: 'cancel' }),
-      );
-    } else if (item.options.length) {
+    if (item.options.length) {
       const choices = node('aside', '');
       item.options.slice(state.optionPage * 6, state.optionPage * 6 + 6).forEach((option, index) => {
-        choices.append(button(option.label, { type: 'option', index }, state.submitting));
+        choices.append(
+          button(option.label, { type: 'option', index }, state.submitting, option.id === pending?.optionId),
+        );
       });
       detail.append(choices);
       if (item.options.length > 6)
@@ -100,6 +96,9 @@ function render(frame) {
             (state.optionPage + 1) * 6 >= item.options.length,
           ),
         );
+      detail.append(
+        button('Confirm answer', { type: 'confirm', nonce: pending?.nonce }, !pending || state.submitting),
+      );
     }
   } else detail.append(node('p', 'Select a task to read its latest update.'));
   $('result').textContent = receipt

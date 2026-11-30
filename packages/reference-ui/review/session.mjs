@@ -167,9 +167,12 @@ export function createSession(source, { openLink, changed = () => {} }) {
         if (cell) select(cell.id);
         break;
       }
-      case 'scroll':
-        scroll = Math.max(0, Math.min(item?.text.length || 0, scroll + delta));
+      case 'scroll': {
+        const length =
+          (item?.text.length || 0) + (pending ? `\n\nSelected answer: ${pending.label}`.length : 0);
+        scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
+      }
       case 'attention':
         attentionOnly = !attentionOnly;
         select(null);
@@ -199,17 +202,16 @@ export function createSession(source, { openLink, changed = () => {} }) {
         break;
       }
       case 'options':
-        pending = null;
         optionPage = Math.max(
           0,
           Math.min(Math.ceil((item?.options.length || 0) / 6) - 1, optionPage + delta),
         );
         break;
       case 'option': {
-        if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6 || pending) return;
-        scroll = 0;
+        if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6) return;
         const opt = item?.options[optionPage * 6 + event.index];
-        if (opt)
+        if (opt && pending?.optionId !== opt.id) {
+          scroll = 0;
           pending = {
             id: item.id,
             revision: item.revision,
@@ -217,6 +219,7 @@ export function createSession(source, { openLink, changed = () => {} }) {
             label: opt.label,
             nonce: randomUUID(),
           };
+        }
         break;
       }
       case 'cancel':
