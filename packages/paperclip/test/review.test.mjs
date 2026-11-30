@@ -125,9 +125,15 @@ test('lost POST response can be confirmed from the original server receipt witho
   const { source, state } = fixture();
   const [card] = await source.list();
   const intent = { id: card.id, revision: card.revision, optionId: 'two', confirmed: true };
+  assert.equal(await source.readReceipt(intent), null);
+  assert.equal(state.posts, 0);
   state.lost = true;
   await assert.rejects(source.answer(intent));
-  assert.equal((await source.answer(intent)).optionId, 'two');
+  assert.equal((await source.readReceipt(intent)).optionId, 'two');
+  await assert.rejects(source.readReceipt({ ...intent, optionId: 'one' }));
+  await assert.rejects(source.readReceipt({ ...intent, revision: 'outdated' }));
+  state.me.userId = 'different';
+  await assert.rejects(source.readReceipt(intent));
   assert.equal(state.posts, 1);
 });
 test('leaves multi-select, multi-question and text-only forms in the source app', async () => {
@@ -148,4 +154,14 @@ test('leaves multi-select, multi-question and text-only forms in the source app'
   const { source, state } = fixture();
   state.row.payload.questions.push({ ...state.row.payload.questions[0], id: 'q2' });
   assert.deepEqual(await source.list(), []);
+});
+
+test('questions without a usable source link remain reviewable', async () => {
+  const { source, state } = fixture();
+  for (const value of [null, undefined, 23, 'bad identifier', '../redirect-42']) {
+    state.issue.identifier = value;
+    const [card] = await source.list();
+    assert.equal(card.id, 'interaction');
+    assert.ok(!Object.hasOwn(card, 'sourceUrl'));
+  }
 });

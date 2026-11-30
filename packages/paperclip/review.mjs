@@ -168,14 +168,18 @@ export function createReviewSource(config) {
         ]),
       )
       .digest('hex');
-    const issuePrefix = prefix ?? pathId(task.identifier?.match(/^(.+)-\d+$/)?.[1]);
+    const issuePrefix =
+      prefix ??
+      (typeof task.identifier === 'string'
+        ? task.identifier.match(/^([a-z0-9][a-z0-9_-]{0,127})-\d+$/i)?.[1]
+        : undefined);
     return {
       id,
       title: task.title,
       text,
       revision,
       options,
-      sourceUrl: `${origin}/${issuePrefix}/issues/${issue}`,
+      ...(issuePrefix ? { sourceUrl: `${origin}/${issuePrefix}/issues/${issue}` } : {}),
       ...(docs ? { docsUrl: docs.href } : {}),
     };
   }
@@ -199,6 +203,23 @@ export function createReviewSource(config) {
     );
     return { id, revision, optionId, status: 'accepted', receiptId: row.id, acceptedAt: row.resolvedAt };
   }
+  async function readIntent({ id, revision, optionId }) {
+    const { task, interactions, request } = await authorized();
+    const current = interactions.find((row) => row.id === id);
+    const item = projectRow(task, current);
+    requireValue(
+      item && item.revision === revision && item.options.some((o) => o.id === optionId),
+      'The reviewed question or choice changed.',
+    );
+    const questionId = current.payload.questions[0].id;
+    if (current.status === 'answered')
+      return { accepted: receipt(current, id, revision, optionId, questionId) };
+    requireValue(
+      current.status === 'pending' && !['done', 'cancelled', 'canceled'].includes(task.status),
+      'This question is no longer pending.',
+    );
+    return { accepted: null, request, questionId };
+  }
   return {
     async list() {
       const { task, interactions } = await authorized();
@@ -208,21 +229,14 @@ export function createReviewSource(config) {
         .map((row) => projectRow(task, row))
         .filter(Boolean);
     },
+    async readReceipt(intent) {
+      const { accepted } = await readIntent(intent);
+      return accepted;
+    },
     async answer({ id, revision, optionId, confirmed }) {
       requireValue(confirmed === true, 'An explicit confirmation is required.');
-      const { task, interactions, request } = await authorized();
-      const current = interactions.find((row) => row.id === id);
-      const item = projectRow(task, current);
-      requireValue(
-        item && item.revision === revision && item.options.some((o) => o.id === optionId),
-        'The reviewed question or choice changed.',
-      );
-      const questionId = current.payload.questions[0].id;
-      if (current.status === 'answered') return receipt(current, id, revision, optionId, questionId);
-      requireValue(
-        current.status === 'pending' && !['done', 'cancelled', 'canceled'].includes(task.status),
-        'This question is no longer pending.',
-      );
+      const { accepted, request, questionId } = await readIntent({ id, revision, optionId });
+      if (accepted) return accepted;
       // Paperclip writes under a pending-state guard and atomically queues delivery.
       // Never automatically repeat a POST. A retry re-reads the authoritative result.
       const result = await request(`${base}/interactions/${id}/respond`, {
