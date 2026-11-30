@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createPaperclipProvider } from '@gridlith/paperclip';
-import { readPaperclipConfig } from '@gridlith/paperclip/host';
+import { RECONCILIATION_TIMEOUT_MS, readPaperclipConfig } from '@gridlith/paperclip/host';
 import { sendAsset } from './assets.mjs';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -70,7 +70,7 @@ export async function startPaperclipView(config, { port = 0, now = Date.now } = 
       session.busy = true;
       const controller = new AbortController();
       res.on('close', () => controller.abort());
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(RECONCILIATION_TIMEOUT_MS)]);
       try {
         await session.provider.discover(signal);
         const snapshot = await session.provider.snapshot({ signal, previousSequence: session.sequence });

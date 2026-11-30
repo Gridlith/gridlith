@@ -7,6 +7,9 @@ import { createReplica, createSessionProjector, startBridge } from '@gridlith/br
 import { initialState } from '@gridlith/core';
 import { createPaperclipProvider } from './dist/index.js';
 
+// Discovery and snapshot share one outer deadline in both Paperclip hosts.
+export const RECONCILIATION_TIMEOUT_MS = 20000;
+
 /** The operator selects the source and projects. Credentials belong to this host process. */
 export async function readPaperclipConfig(path) {
   const file = JSON.parse(await readFile(path, 'utf8'));
@@ -52,6 +55,7 @@ export async function startPaperclipController(config, { now = Date.now, pollMs 
       principal: randomUUID(),
       cacheDirectory: directory,
       ttlMs: 15000,
+      timeoutMs: RECONCILIATION_TIMEOUT_MS,
       pollMs,
       now,
     });

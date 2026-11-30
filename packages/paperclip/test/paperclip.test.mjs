@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promises';
 import { createReplica, startBridge } from '@gridlith/bridge';
 import { evaluateClosure, getEntities, getViewport, projectMatrix } from '@gridlith/core';
 import { ProviderAccessDenied, sourceLink } from '@gridlith/provider-sdk';
@@ -402,6 +402,39 @@ test('foreign data, missing scopes, malformed pages and cursor loops cannot repl
     }
   }
 });
+
+for (const [snapshotMs, withinBudget] of [
+  [10000, true],
+  [13000, false],
+]) {
+  test(`controller reconciliation taking ${8000 + snapshotMs}ms ${withinBudget ? 'succeeds' : 'times out'}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const latency = new Map([
+      ['/api/health', 8000],
+      [`/api/companies/${company}/projects`, snapshotMs],
+    ]);
+    const options = config(fakeOrigin, {
+      fetch: async (url, { signal }) => {
+        const ms = latency.get(url.pathname);
+        if (ms !== undefined) {
+          latency.delete(url.pathname);
+          await nextTurn();
+          t.mock.timers.tick(ms);
+        }
+        signal.throwIfAborted();
+        return json(fixtureReply(url));
+      },
+    });
+    const starting = startPaperclipController(options);
+    if (withinBudget) {
+      const host = await starting;
+      await host.close();
+    } else {
+      await assert.rejects(starting, /interrupted/);
+    }
+    assert.equal(latency.size, 0);
+  });
+}
 
 test('controller hides stale or denied source data, recovers and expires the paired session', async (t) => {
   const source = await synthetic(t);
