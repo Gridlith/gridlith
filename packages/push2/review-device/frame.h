@@ -7,3 +7,5 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maxScroll, uint8_t status
 uint8_t padColor(NSDictionary *frame, uint8_t note);
 NSDictionary *selectedItem(NSDictionary *frame);
 NSString *stringField(id value);
+
+enum { ReviewScrollCC = 78 };

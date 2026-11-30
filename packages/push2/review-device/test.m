@@ -33,7 +33,7 @@ int main(void) {
         assert([properties[@"bInterfaceNumber"] isEqual:@0] && match[@"bInterfaceNumber"] == nil);
         NSInteger maximum=0;
         NSData *pixels=renderFrame(frame,&maximum);
-        assert(maximum>=3 && pixels.length==FrameBytes);
+        assert(maximum==1 && pixels.length==FrameBytes);
         const uint8_t *wire=pixels.bytes;
         const uint8_t pattern[]={231,243,231,255};
         for (unsigned y=0;y<Height;y++)
@@ -58,10 +58,11 @@ int main(void) {
         assert(actionFor(frame,maximum,0x90,92,0)==nil && actionFor(frame,maximum,0x90,36,120)==nil);
         assert([actionFor(frame,maximum,0xb0,20,127)[@"index"] isEqual:@0]);
         assert(!actionFor(frame,maximum,0xb0,21,127) && !actionFor(frame,maximum,0xb0,20,0));
-        assert([actionFor(frame,maximum,0xb0,71,1)[@"delta"] isEqual:@1]);
-        frame[@"scroll"]=@(maximum);
+        assert([actionFor(frame,maximum,0xb0,78,1)[@"delta"] isEqual:@1]);
         assert(!actionFor(frame,maximum,0xb0,71,1));
-        assert([actionFor(frame,maximum,0xb0,71,127)[@"delta"] isEqual:@(-1)]);
+        frame[@"scroll"]=@(maximum);
+        assert(!actionFor(frame,maximum,0xb0,78,1));
+        assert([actionFor(frame,maximum,0xb0,78,127)[@"delta"] isEqual:@(-1)]);
         NSInteger maxAgain;
         assert(![renderFrame(frame,&maxAgain) isEqual:pixels]);
         assert(!actionFor(frame,maximum,0xb0,109,127));
@@ -69,9 +70,10 @@ int main(void) {
         frame[@"pending"]=@{@"optionId":@"yes",@"nonce":@"one-use",
             @"label":@"First answer line\nSecond answer line\nThird answer line\nFinal answer line"};
         NSData *selected=renderFrame(frame,&maximum);
-        // The title, first question lines and option buttons stay in their original positions.
+        // Appending an answer preserves all visible question lines and highlights the choice.
         const uint8_t *selectedBytes=selected.bytes;
-        for (int y=20; y<85; y++) assert(!memcmp(wire+y*Stride,selectedBytes+y*Stride,940*2));
+        assert(maximum==5);
+        for (int y=20; y<134; y++) assert(!memcmp(wire+y*Stride,selectedBytes+y*Stride,940*2));
         assert(memcmp(wire+134*Stride,selectedBytes+134*Stride,120*2));
         assert([actionFor(frame,maximum,0xb0,20,127)[@"type"] isEqual:@"option"]);
         assert(!actionFor(frame,maximum,0xb0,108,127));
@@ -80,9 +82,23 @@ int main(void) {
         frame[@"scroll"]=@(maximum);
         NSData *atEnd=renderFrame(frame,&maxAgain);
         const uint8_t *earlier=beforeEnd.bytes,*later=atEnd.bytes;
-        for (int y=20; y<84; y++) assert(!memcmp(earlier+y*Stride,later+y*Stride,940*2));
+        assert(!memcmp(earlier,later,20*Stride));
+        assert(memcmp(earlier+20*Stride,later+20*Stride,19*Stride));
         assert(memcmp(earlier+86*Stride,later+86*Stride,38*Stride));
         assert(!memcmp(earlier+134*Stride,later+134*Stride,26*Stride));
+        NSMutableDictionary *shortFrame=[frame mutableCopy];
+        NSMutableDictionary *shortItem=[item mutableCopy];
+        shortItem[@"text"]=@"Which walkthrough?";
+        shortFrame[@"items"]=@[shortItem]; shortFrame[@"scroll"]=@0;
+        NSData *withAnswer=renderFrame(shortFrame,&maxAgain);
+        assert(maxAgain==0);
+        shortFrame[@"pending"]=NSNull.null;
+        NSData *withoutAnswer=renderFrame(shortFrame,&maxAgain);
+        const uint8_t *with=withAnswer.bytes,*without=withoutAnswer.bytes;
+        // One line for title + question. The answer begins on the very next line.
+        for (int y=20;y<39;y++) assert(!memcmp(with+y*Stride,without+y*Stride,940*2));
+        for (int row=1;row<=4;row++)
+            assert(memcmp(with+(20+row*19)*Stride,without+(20+row*19)*Stride,19*Stride));
         NSDictionary *confirm=actionFor(frame,maximum,0xb0,109,127);
         assert([confirm[@"nonce"] isEqual:@"one-use"] && [confirm[@"frameKey"] isEqual:@"v1"]);
         assert(!actionFor(frame,maximum,0xb0,109,0));

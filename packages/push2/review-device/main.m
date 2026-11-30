@@ -101,7 +101,7 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                         if (mode != MIDI_OWN_USER) shown=nil;
                     }
                     if (!complete || mode!=MIDI_OWN_USER) continue;
-                    if (status==0xb0 && key!=71) {
+                    if (status==0xb0 && key!=ReviewScrollCC) {
                         if (!byte) { heldCC[key]=false; continue; }
                         if (heldCC[key]) continue;
                         heldCC[key]=true;

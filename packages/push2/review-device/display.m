@@ -31,9 +31,8 @@ static void bar(CGContextRef ctx, CGFloat top, CGFloat h, CGFloat r, CGFloat g, 
     CGContextFillRect(ctx, CGRectMake(0,Height-top-h,Width,h));
 }
 
-static NSArray *wrappedLines(NSString *text, BOOL strong) {
-    NSAttributedString *styled = textStyle(text,17,strong,.94);
-    CTTypesetterRef setter = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)styled);
+static NSArray *wrappedLines(NSAttributedString *text) {
+    CTTypesetterRef setter = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text);
     NSMutableArray *lines = [NSMutableArray array];
     for (CFIndex offset=0; offset<(CFIndex)text.length;) {
         CFIndex length = MAX(1,CTTypesetterSuggestLineBreak(setter,offset,938));
@@ -73,30 +72,34 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     bar(ctx,19,1,.13,.29,.34);
     NSString *title = stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
-    lineAt(ctx,textStyle(title,21,YES,1),6,42,942);
+    if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
+    NSMutableAttributedString *text = [textStyle(title,17,YES,1) mutableCopy];
     NSString *body = stringField(item[@"text"]);
     NSString *notice = stringField(frame[@"notice"]);
-    if (title.length > 68) body = [NSString stringWithFormat:@"%@\n%@",title,body];
-    NSDictionary *receipt = [frame[@"receipt"] isKindOfClass:NSDictionary.class] ? frame[@"receipt"] : nil;
-    if (!pending && stringField(receipt[@"label"]).length)
-        body = [NSString stringWithFormat:@"%@\nLast recorded: %@ — %@",body,
-                stringField(receipt[@"title"]),stringField(receipt[@"label"])];
     if ([notice isEqualToString:@"Choose a pad to inspect its task."] && item) notice = @"";
-    if (notice.length) body = body.length ? [NSString stringWithFormat:@"%@\n%@",notice,body] : notice;
-    if (!body.length) body = @"Choose a lit pad to inspect its task.";
-    NSArray *question = wrappedLines(body,NO);
-    NSArray *answer = pending ? wrappedLines([@"Selected: " stringByAppendingString:stringField(pending[@"label"])],YES) : @[];
-    NSInteger questionRows = pending ? 2 : 4;
-    NSInteger questionOverflow = MAX(0,(NSInteger)question.count-questionRows);
-    NSInteger answerOverflow = MAX(0,(NSInteger)answer.count-2);
-    *maxScroll = questionOverflow + answerOverflow;
+    if (!body.length && !item && !notice.length) body = @"Choose a lit pad to inspect its task.";
+    if (body.length) [text appendAttributedString:textStyle([@" " stringByAppendingString:body],17,NO,.94)];
+    if (pending) {
+        NSString *answer = [@"\nSelected: " stringByAppendingString:stringField(pending[@"label"])];
+        [text appendAttributedString:textStyle(answer,17,NO,.94)];
+    }
+    NSDictionary *receipt = [frame[@"receipt"] isKindOfClass:NSDictionary.class] ? frame[@"receipt"] : nil;
+    if (!pending && stringField(receipt[@"label"]).length) {
+        NSString *recorded = [NSString stringWithFormat:@"\nLast recorded: %@ — %@",
+                              stringField(receipt[@"title"]),stringField(receipt[@"label"])];
+        [text appendAttributedString:textStyle(recorded,17,NO,.94)];
+    }
+    if (notice.length) [text appendAttributedString:textStyle([@"\n" stringByAppendingString:notice],17,NO,.94)];
+    NSArray *lines = wrappedLines(text);
+    const NSInteger visibleRows = 6;
+    *maxScroll = MAX(0,(NSInteger)lines.count-visibleRows);
     NSInteger offset = MIN(MAX(0,[frame[@"scroll"] integerValue]),*maxScroll);
-    drawLines(ctx,question,MIN(offset,questionOverflow),questionRows,62);
-    drawLines(ctx,answer,MAX(0,offset-questionOverflow),2,100);
+    drawLines(ctx,lines,offset,visibleRows,34);
     if (*maxScroll) {
         CGContextSetRGBFillColor(ctx,.3,.8,.85,1);
-        CGFloat h=MAX(5,76*4/(CGFloat)(4+*maxScroll));
-        CGContextFillRect(ctx,CGRectMake(952,Height-48-h-(76-h)*offset / *maxScroll,3,h));
+        CGFloat track = 111;
+        CGFloat h = MAX(5,track*visibleRows/(CGFloat)lines.count);
+        CGContextFillRect(ctx,CGRectMake(952,Height-21-h-(track-h)*offset / *maxScroll,3,h));
     }
     NSArray *options = item[@"options"];
     NSUInteger base = [frame[@"optionPage"] unsignedIntegerValue]*6;

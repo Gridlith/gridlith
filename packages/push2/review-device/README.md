@@ -7,7 +7,7 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | Control                             | Action                                                                                    |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
-| First encoder above the display     | Scroll through the full question, then the full selected answer directly beneath it.      |
+| Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                 |
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.     |
 | Last two buttons below the display  | Focus the selected source on the Mac or open its associated document.                     |
 | First two buttons above the display | Filter for attention or select the next request.                                          |

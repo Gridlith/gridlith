@@ -31,7 +31,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         out[@"row"] = @(7 - (key - 36) / 8);
         out[@"column"] = @((key - 36) % 8);
     } else if (status != 0xb0) return nil;
-    else if (key == 71) {
+    else if (key == ReviewScrollCC) {
         NSInteger before = [frame[@"scroll"] integerValue], delta = value <= 63 ? value : value - 128;
         NSInteger offset = MAX(0, MIN(before,maximum));
         NSInteger after = MAX(0, MIN(offset + delta,maximum));
