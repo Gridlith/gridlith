@@ -5,6 +5,7 @@ if [[ $# != 1 ]]; then
   echo 'Usage: verify.sh /path/to/Gridlith.pkg' >&2
   exit 2
 fi
+"$(dirname "$0")/verify-local-storage.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 pkgutil --expand-full "$1" "$scratch/expanded"

@@ -15,13 +15,12 @@ To remove the app, quit Gridlith and move it from Applications to Trash. For a c
 Run this from a complete checkout with the review server, provider adapter and device helper. The Apple Command Line Tools and an Apple Silicon Mac are required to build. The installed application includes its own Node runtime and compiled helper.
 
 ```sh
-packaging/macos/verify-local-storage.sh
 packaging/macos/build.sh /tmp/Gridlith-arm64.pkg
 packaging/macos/verify.sh /tmp/Gridlith-arm64.pkg
 ```
 
 Use a fresh output filename for each build. The builder reuses the pinned Node 22.23.1 Darwin arm64 archive in the nvm cache, or fetches the official archive over HTTPS when absent. To build offline with a separate verified archive, set `GRIDLITH_NODE_ARCHIVE` to its path. The builder checks SHA-256, includes the Node distribution license and signs the local application bundle ad hoc. Public distribution requires an appropriate Developer ID and notarization workflow. The local package has no installer signing identity or notarization ticket.
 
-Verification expands the package into a disposable location, checks the application signature, bundled binaries and licenses, launches the packaged demo without device or credentials, requests a fresh local browser link and checks graceful shutdown. Physical USB ownership and Live handoff are operator checks.
+Verification tests local credential storage with an isolated home and synthetic keys, then expands the package into a disposable location, checks the application signature, bundled binaries and licenses, launches the packaged demo without device or credentials, requests a fresh local browser link and checks graceful shutdown. Physical USB ownership and Live handoff are operator checks.
 
 An operator can preload a designated local project using the installed application's executable with `--provision-local-profile /path/to/profile.json`. This accepts an owner-only regular file (0600), a literal loopback origin, the project settings, and a `token` string. It writes the credential to Keychain and selects the project for the next launch. This command opens no device and submits no answer. Keep that input outside version control, installers and synced folders.
