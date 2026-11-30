@@ -27,6 +27,10 @@ int main(void) {
         NSMutableDictionary *frame=[@{@"frameKey":@"v1",@"selectedId":@"T1",@"items":@[item],
             @"cells":@[@{@"row":@0,@"column":@0,@"id":@"T1",@"status":@"review",@"attention":@"human"}],
             @"pending":NSNull.null,@"optionPage":@0,@"scroll":@0} mutableCopy];
+        NSDictionary *match = CFBridgingRelease(display_matching());
+        NSDictionary *properties = match[@"IOPropertyMatch"];
+        assert([properties[@"idVendor"] isEqual:@0x2982] && [properties[@"idProduct"] isEqual:@0x1967]);
+        assert([properties[@"bInterfaceNumber"] isEqual:@0] && match[@"bInterfaceNumber"] == nil);
         NSInteger maximum=0;
         NSData *pixels=renderFrame(frame,&maximum);
         assert(maximum>=3 && pixels.length==FrameBytes);

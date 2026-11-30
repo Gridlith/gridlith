@@ -23,7 +23,7 @@ static bool heldCC[128];
 static NSDictionary *shown, *wanted;
 static NSInteger shownMaximum, wantedMaximum;
 static uint64_t shownAt;
-static NSString *deviceStatus;
+static NSDictionary *deviceStatus;
 static NSData *pixels;
 static bool dirty, connected, yielded, sleeping;
 static io_connect_t powerRoot;
@@ -75,10 +75,12 @@ static void emit(NSDictionary *event) {
     funlockfile(stdout);
 }
 
-static void report(NSString *status) {
-    if (![deviceStatus isEqualToString:status]) {
-        deviceStatus=status;
-        emit(@{@"type":@"deviceStatus",@"status":status});
+static void report(NSString *status, NSString *reason) {
+    NSMutableDictionary *event = [@{@"type":@"deviceStatus", @"status":status} mutableCopy];
+    if (reason) event[@"reason"] = reason;
+    if (![deviceStatus isEqual:event]) {
+        deviceStatus = event;
+        emit(event);
     }
 }
 
@@ -135,8 +137,9 @@ static void detach(bool returnLive) {
         uint8_t command[sizeof user_mode_command];
         memcpy(command,user_mode_command,sizeof command);
         command[sizeof command-2]=0;
-        if (releasing && samePorts() && midiWrite(command,sizeof command))
-            waitMode(MIDI_RETURNED,MIDI_RELEASING);
+        if (releasing && samePorts() && midiWrite(command,sizeof command)
+            && waitMode(MIDI_RETURNED,MIDI_RELEASING))
+            fputs("Push 2 acknowledged Live mode.\n",stderr);
     }
     @synchronized(guard) { generation++; mode=MIDI_LOST; }
     if (inputEndpoint) MIDIPortDisconnectSource(inputPort,inputEndpoint);
@@ -145,7 +148,7 @@ static void detach(bool returnLive) {
 
 static void attach(void) {
     inputEndpoint=findEndpoint(true); outputEndpoint=findEndpoint(false);
-    if (!inputEndpoint || !outputEndpoint) { yielded=false; report(@"waiting"); return; }
+    if (!inputEndpoint || !outputEndpoint) { yielded=false; report(@"waiting", @"midi_ports"); return; }
     if (yielded) return;
     @synchronized(guard) {
         parser=(MidiInput){0}; mode=MIDI_AWAIT_USER; generation++;
@@ -156,11 +159,12 @@ static void attach(void) {
         || !waitMode(MIDI_OWN_USER,MIDI_AWAIT_USER)) {
         detach(false);
         fprintf(stderr,"Push 2 User mode unavailable.\n");
-        yielded=true; report(@"error"); return;
+        yielded=true; report(@"error", @"mode_ack"); return;
     }
-    if (!usb_open()) {
+    const char *displayError = usb_open();
+    if (displayError) {
         fprintf(stderr,"Push 2 display unavailable. Release its USB display and reconnect.\n");
-        detach(true); yielded=true; report(@"error"); return;
+        detach(true); yielded=true; report(@"error", @(displayError)); return;
     }
     connected=true; dirty=true;
     memset(leds,0xff,sizeof leds);
@@ -177,7 +181,7 @@ static void powerEvent(void *unused, io_service_t service, natural_t message, vo
         sleeping=true;
         if (connected) detach(true);
         wanted=nil; pixels=nil; // Wait for a fresh host observation following wake.
-        report(@"waiting");
+        report(@"waiting", @"sleep");
     }
     if (message==kIOMessageSystemWillSleep || message==kIOMessageCanSystemSleep)
         IOAllowPowerChange(powerRoot,(long)argument);
@@ -195,20 +199,20 @@ static void updateDevice(void) {
     if (!samePorts() || ownership()!=MIDI_OWN_USER) {
         yielded=samePorts(); // A user-initiated return to Live holds until unplug or restart.
         detach(false);
-        report(yielded ? @"released" : @"waiting");
+        report(yielded ? @"released" : @"waiting", yielded ? @"mode_changed" : @"midi_ports");
         fprintf(stderr,"Push 2 released.\n");
         return;
     }
     if (!pixels || (!dirty && now()-lastWrite<.8)) return;
     if (dirty) { @synchronized(guard) { shown=nil; } }
     if (ownership()!=MIDI_OWN_USER || !transfer_frame(pixels.bytes,ownedWrite,NULL)) {
-        detach(true); report(@"error"); return;
+        detach(true); report(@"error", @"display_write"); return;
     }
     for (unsigned i=0;i<64;i++) {
         uint8_t color=padColor(wanted,36+i);
         if (leds[i]==color) continue;
         if (ownership()!=MIDI_OWN_USER || !midiWrite((const uint8_t[]){0x90,36+i,color},3)) {
-            detach(true); report(@"error"); return;
+            detach(true); report(@"error", @"midi_write"); return;
         }
         leds[i]=color;
     }
@@ -216,7 +220,7 @@ static void updateDevice(void) {
         if (mode==MIDI_OWN_USER) { if (dirty) shownAt=mach_absolute_time(); shown=wanted; shownMaximum=wantedMaximum; }
     }
     dirty=false; lastWrite=now();
-    report(@"connected");
+    report(@"connected", nil);
 }
 
 static bool validFrame(id frame) {
@@ -271,7 +275,7 @@ int main(void) {
         if (flags<0 || fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK)<0) return 2;
         NSMutableData *line=[NSMutableData data];
         int result=0;
-        report(@"waiting");
+        report(@"waiting", @"midi_ports");
         while (!stopping) @autoreleasepool {
             uint8_t bytes[16384];
             ssize_t count;

@@ -16,7 +16,7 @@ The macOS application launches this native Apple Silicon helper, writes session 
 
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 
-The helper waits for User mode acknowledgement, then opens interface 0 of a single Ableton Push 2 using its vendor and product IDs. It checks the bulk OUT endpoint before sending a frame. Rendering uses system fonts, line wrapping and a scroll indicator. Unchanged frames repeat at a low rate to keep the device display awake.
+The helper waits for User mode acknowledgement, then opens interface 0 of a single Ableton Push 2 using its vendor and product IDs. It matches the USB descriptor fields as registry properties and checks the bulk OUT endpoint before sending a frame. The device reports connected after the first completed display transfer and pad update. Failure reports distinguish a missing display, multiple displays, exclusive access, interface open failure, endpoint mismatch and transfer errors. Rendering uses system fonts, line wrapping and a scroll indicator. Unchanged frames repeat at a low rate to keep the device display awake.
 
 Quitting normally releases the USB display, clears the pads and requests Live mode on the same connected User port. USB disconnection returns the helper to discovery. Sleep relinquishes the device and wake waits for a new host frame. If another application or the User button takes over the mode, Gridlith yields until reconnect or a new device session. If the USB display is occupied, release it in the other application before reconnecting.
 

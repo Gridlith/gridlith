@@ -35,20 +35,27 @@ static IOUSBInterfaceInterface300 **candidate(io_service_t service) {
     return NULL;
 }
 
-bool usb_open(void) {
-    io_iterator_t interfaces = IO_OBJECT_NULL;
-    // Match only the display interface; never seize the composite device or change configuration.
+CFMutableDictionaryRef display_matching(void) {
     CFMutableDictionaryRef match = IOServiceMatching("IOUSBHostInterface");
-    if (!match) return false;
-    int vid = 0x2982, pid = 0x1967, number = 0;
-    CFNumberRef vendor = CFNumberCreate(NULL, kCFNumberIntType, &vid);
-    CFNumberRef product = CFNumberCreate(NULL, kCFNumberIntType, &pid);
-    CFNumberRef interface = CFNumberCreate(NULL, kCFNumberIntType, &number);
-    CFDictionarySetValue(match, CFSTR(kUSBVendorID), vendor);
-    CFDictionarySetValue(match, CFSTR(kUSBProductID), product);
-    CFDictionarySetValue(match, CFSTR(kUSBInterfaceNumber), interface);
-    CFRelease(vendor); CFRelease(product); CFRelease(interface);
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &interfaces)) return false;
+    if (!match) return NULL;
+    const int values[] = {0x2982, 0x1967, 0};
+    const void *keys[] = {CFSTR(kUSBVendorID), CFSTR(kUSBProductID), CFSTR(kUSBInterfaceNumber)};
+    CFNumberRef numbers[3];
+    for (unsigned i = 0; i < 3; i++) numbers[i] = CFNumberCreate(NULL, kCFNumberIntType, &values[i]);
+    CFDictionaryRef properties = CFDictionaryCreate(NULL, keys, (const void **)numbers, 3,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    // IOUSBHostInterface publishes descriptor fields as registry properties.
+    // IOKit matches these via IOPropertyMatch, not top-level personality keys.
+    CFDictionarySetValue(match, CFSTR(kIOPropertyMatchKey), properties);
+    CFRelease(properties);
+    for (unsigned i = 0; i < 3; i++) CFRelease(numbers[i]);
+    return match;
+}
+
+const char *usb_open(void) {
+    io_iterator_t interfaces = IO_OBJECT_NULL;
+    CFMutableDictionaryRef match = display_matching();
+    if (!match || IOServiceGetMatchingServices(kIOMainPortDefault, match, &interfaces)) return "display_open";
     unsigned matches = 0;
     io_service_t service;
     while ((service = IOIteratorNext(interfaces))) {
@@ -57,10 +64,15 @@ bool usb_open(void) {
         IOObjectRelease(service);
     }
     IOObjectRelease(interfaces);
-    if (!display) return false;
-    if (matches != 1 || (*display)->USBInterfaceOpen(display)) {
+    if (matches != 1) {
+        if (display) { (*display)->Release(display); display = NULL; }
+        return matches ? "display_multiple" : "display_missing";
+    }
+    if (!display) return "display_open";
+    IOReturn opened = (*display)->USBInterfaceOpen(display);
+    if (opened != kIOReturnSuccess) {
         (*display)->Release(display); display = NULL;
-        return false;
+        return opened == kIOReturnExclusiveAccess || opened == kIOReturnBusy ? "display_busy" : "display_open";
     }
     UInt8 count = 0;
     (*display)->GetNumEndpoints(display, &count);
@@ -70,11 +82,11 @@ bool usb_open(void) {
         if (!(*display)->GetPipeProperties(display, i, &dir, &endpoint, &type, &packet, &interval)
             && dir == kUSBOut && endpoint == 1 && type == kUSBBulk && packet == 512) {
             pipeRef = i;
-            return true;
+            return NULL;
         }
     }
     usb_close();
-    return false;
+    return "display_endpoint";
 }
 
 void usb_close(void) {
