@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { createDemo } from './demo.mjs';
 import { createSession } from './session.mjs';
+import { openViewedItems } from './viewed.mjs';
 
 const secret = () => randomBytes(32).toString('hex');
 const config = process.env.GRIDLITH_REVIEW_CONFIG
@@ -28,6 +29,7 @@ let device,
   credentials = new Map();
 const clients = new Set();
 const session = createSession(source, {
+  ...(config ? openViewedItems(config) : {}),
   changed: broadcast,
   openLink: async (item, kind) => {
     const raw = kind === 'docs' ? item.docsUrl : item.sourceUrl;
