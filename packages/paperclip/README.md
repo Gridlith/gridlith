@@ -47,6 +47,24 @@ console.log(provider.buildInfo, provider.evidence, snapshot.entities.length);
 
 Keep the origin allowlist under operator control. Keep the read credential in the host. Give `createReplica` this provider, `provider.scope`, an owner-only cache directory and a principal identifier that changes when the viewer changes. Reuse the bridge's pairing and viewport protocol for hardware. See `test/paperclip.test.mjs` for the full provider-to-viewport wiring. A source URL is available only for an entity observed in the latest completed snapshot. Hardware receives the viewport projection.
 
+## Send a live project to the terminal or Push 2
+
+On macOS or Linux, use the same [local JSON configuration and viewer credential as the Paperclip browser](../reference-ui/README.md#open-a-paperclip-matrix). From a built checkout, start the host in a terminal. Give only this host the `PAPERCLIP_READ_TOKEN` environment variable.
+
+```sh
+node packages/paperclip/controller-cli.mjs /path/to/your-local-config.json
+```
+
+Once the selected projects are readable, the host prints a loopback WebSocket URL and a one-use code. Open a second terminal in the checkout. Use the printed URL in place of `<bridge-url>`, then enter the code at the hidden prompt.
+
+```sh
+node packages/push2/cli.mjs <bridge-url>
+```
+
+The terminal shows task labels from your configured projects. Use the arrow keys to move and Enter to select a task. Use `[` and `]` for project banks, `-` and `+` for task pages. The [Push 2 client guide](../push2/README.md) covers adding physical pads on macOS. In a locally installed distribution, the host command is `gridlith-paperclip-controller /path/to/your-local-config.json`.
+
+A paired controller shares this host’s viewer access. Run a separate host for each viewer. Only projected cells reach the controller. The running host periodically refreshes project access and clears the viewport when the source denies access, fails a refresh, or the last successful snapshot expires. A pending pairing code lasts one minute and a paired session lasts 15 minutes. Send SIGUSR1 to the host process for another code, or restart the host to invalidate all pairings. Press **q** to quit the client and **Ctrl+C** in the host terminal to remove its temporary, owner-only checkpoint.
+
 ## Source contract and mapping
 
 The inspected [source revision](https://github.com/paperclipai/paperclip/tree/629281b1e8a4bae014d682a99aa6cd790508414d) declares server package version 0.3.1. `GET /api/health` can omit the version or commit depending on build, actor and startup state. `buildInfo` records what a ready server actually reported. Its `matchesReference` is null unless the server reported a full commit. A source match does not verify a deployment's permissions or link behavior. [Package metadata](https://github.com/paperclipai/paperclip/blob/629281b1e8a4bae014d682a99aa6cd790508414d/server/package.json#L3) · [Health route](https://github.com/paperclipai/paperclip/blob/629281b1e8a4bae014d682a99aa6cd790508414d/server/src/routes/health.ts#L236)

@@ -2,6 +2,8 @@
 
 This terminal client consumes the bridge’s read-only v1 viewport. Each of its 64 slots identifies the same task as the corresponding browser viewport. It can drive pads on a Mac through an explicitly selected Ableton Push 2 User port. The terminal is the simulator and remains available without a device.
 
+For live project tasks, start the [Paperclip controller host](../paperclip/README.md#send-a-live-project-to-the-terminal-or-push-2) and pair this client with its URL and code.
+
 ## Run or install
 
 Use Node 22.13 or later. From a checkout, install the pinned workspace and build the bridge with `pnpm install --frozen-lockfile` and `pnpm --filter @gridlith/bridge... run build`. In one terminal, run `node packages/bridge/dist/demo.js`. In a second, run `node packages/push2/cli.mjs <bridge-url>` and enter its one-use code at the hidden terminal prompt. Pairing and session credentials remain in the client process. On session expiry request a new code and restart the client.

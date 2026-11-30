@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomBytes } from 'node:crypto';
-import { open, readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createPaperclipProvider } from '@gridlith/paperclip';
+import { readPaperclipConfig } from '@gridlith/paperclip/host';
 import { sendAsset } from './assets.mjs';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -120,19 +121,7 @@ export async function startPaperclipView(config, { port = 0, now = Date.now } = 
 
 async function main() {
   if (!process.argv[2]) throw new Error('Expected a config path.');
-  const file = JSON.parse(await readFile(process.argv[2], 'utf8'));
-  const { origin, companyId, companyPrefix, companyName, workspaceId, projects } = file;
-  const config = {
-    origin,
-    allowedOrigins: [origin],
-    companyId,
-    companyPrefix,
-    companyName,
-    workspaceId,
-    projects,
-  };
-  if (file.anonymousLoopback !== true || !['127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
-    config.token = () => process.env.PAPERCLIP_READ_TOKEN;
+  const config = await readPaperclipConfig(process.argv[2]);
   const tty = await open('/dev/tty', 'w');
   const view = await startPaperclipView(config);
   const show = () => tty.write(`Open this one-use link within 60 seconds:\n${view.issuePairingUrl()}\n`);
