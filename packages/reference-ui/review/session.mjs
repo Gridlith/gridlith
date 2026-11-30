@@ -111,10 +111,14 @@ export function createSession(source, { openLink, changed = () => {} }) {
         const latest = await source.list();
         let recoveryMessage;
         if (unresolved) {
-          const verified = await source.readReceipt(unresolved);
-          if (verified) accepted(unresolved, verified);
-          else recoveryMessage = 'The question is still open. Review it again before confirming.';
-          unresolved = null;
+          try {
+            const verified = await source.readReceipt(unresolved);
+            if (verified) accepted(unresolved, verified);
+            else recoveryMessage = 'The question is still open. Review it again before confirming.';
+            unresolved = null;
+          } catch {
+            recoveryMessage = 'Previous answer unverified. Check its source; no answer will be resent.';
+          }
         }
         const before = identity(selected());
         records = latest.filter((item) => !settled.has(identity(item)));
