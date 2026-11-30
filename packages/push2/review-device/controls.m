@@ -9,9 +9,21 @@ NSDictionary *selectedItem(NSDictionary *frame) {
     return nil;
 }
 
+static NSDictionary *cellForNote(NSDictionary *frame, uint8_t note) {
+    NSInteger row = 7-(note-36)/8, column = (note-36)%8;
+    for (NSDictionary *cell in frame[@"cells"])
+        if ([cell[@"row"] integerValue]==row && [cell[@"column"] integerValue]==column) return cell;
+    return nil;
+}
+
 uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed) {
-    for (NSDictionary *cell in frame[@"cells"]) {
-        if ([cell[@"row"] integerValue] != 7 - (note - 36) / 8 || [cell[@"column"] integerValue] != (note - 36) % 8) continue;
+    NSDictionary *cell = cellForNote(frame,note);
+    if (cell) {
+        if ([cell[@"completing"] boolValue]) {
+            // Host advances the confirmed receipt every 150 ms. Late frames keep their phase.
+            NSInteger phase=[cell[@"completionPhase"] integerValue];
+            return phase>=0 && phase<6 && phase%2==0 ? 23 : 0;
+        }
         id attention = cell[@"attention"];
         if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO]) {
             bool high = [cell[@"priority"] isEqual:@"high"];
@@ -36,6 +48,12 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         if (index >= options.count) return 0;
         return [options[index][@"id"] isEqual:pending[@"optionId"]] ? 126 : 123;
     }
+    if (cc>=36 && cc<=43) {
+        for (NSDictionary *project in frame[@"rows"])
+            if ([project[@"row"] integerValue]==43-cc)
+                return [project[@"id"] isEqual:frame[@"focusedProjectId"]] ? 126 : 123;
+        return 0;
+    }
     switch (cc) {
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
         case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
@@ -57,7 +75,8 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     if (!frameKey.length || !value) return nil;
     NSMutableDictionary *out = [@{@"frameKey":frameKey} mutableCopy];
     if (status == 0x90 && key >= 36 && key <= 99) {
-        if (!padLight(frame,key,127)) return nil;
+        NSDictionary *cell=cellForNote(frame,key);
+        if (!cell || [cell[@"completing"] boolValue]) return nil;
         out[@"type"] = @"pad";
         out[@"row"] = @(7 - (key - 36) / 8);
         out[@"column"] = @((key - 36) % 8);
@@ -73,6 +92,8 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         NSUInteger index = key-20, page = [frame[@"optionPage"] unsignedIntegerValue];
         if (page * 6 + index >= [selectedItem(frame)[@"options"] count]) return nil;
         out[@"type"] = @"option"; out[@"index"] = @(index);
+    } else if (key>=36 && key<=43) {
+        out[@"type"]=@"project"; out[@"row"]=@(43-key);
     } else if (key == 109) {
         id pending = frame[@"pending"];
         if (![pending isKindOfClass:NSDictionary.class] || !stringField(pending[@"nonce"]).length) return nil;

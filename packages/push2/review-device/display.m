@@ -64,7 +64,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
-    NSString *position = [NSString stringWithFormat:@"%@  ·  Bank %ld/%ld  ·  Page %ld/%ld",
+    NSString *position = [NSString stringWithFormat:@"%@  ·  Tasks %ld/%ld  ·  Projects %ld/%ld",
         stringField(item[@"project"]), (long)[frame[@"bank"] integerValue]+1,
         (long)MAX(1,[frame[@"banks"] integerValue]), (long)[frame[@"page"] integerValue]+1,
         (long)MAX(1,[frame[@"pages"] integerValue])];

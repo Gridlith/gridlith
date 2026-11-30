@@ -30,7 +30,7 @@ static io_connect_t powerRoot;
 static volatile sig_atomic_t stopping;
 static double lastWrite, lastTry;
 static uint16_t padLEDs[64];
-static const uint8_t buttons[]={20,21,22,23,24,25,26,27,44,45,46,47,62,63,102,103,109};
+static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,102,103,109};
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
@@ -366,10 +366,21 @@ static bool validFrame(id frame) {
         for (id option in item[@"options"])
             if (![option isKindOfClass:NSDictionary.class] || !stringField(option[@"label"]).length) return false;
     }
-    for (id cell in frame[@"cells"])
+    id rows=frame[@"rows"];
+    if (rows && (![rows isKindOfClass:NSArray.class] || [rows count]>8)) return false;
+    for (id row in rows)
+        if (![row isKindOfClass:NSDictionary.class] || !stringField(row[@"id"]).length ||
+            ![row[@"row"] isKindOfClass:NSNumber.class] || [row[@"row"] integerValue]<0 ||
+            [row[@"row"] integerValue]>7) return false;
+    for (id cell in frame[@"cells"]) {
         if (![cell isKindOfClass:NSDictionary.class] || ![cell[@"row"] isKindOfClass:NSNumber.class]
             || (cell[@"unread"] && ![cell[@"unread"] isKindOfClass:NSNumber.class])
             || ![cell[@"column"] isKindOfClass:NSNumber.class] || ![cell[@"status"] isKindOfClass:NSString.class]) return false;
+        if (cell[@"completing"] && ![cell[@"completing"] isKindOfClass:NSNumber.class]) return false;
+        if ([cell[@"completing"] boolValue] && (!stringField(cell[@"completionId"]).length ||
+            ![cell[@"completionPhase"] isKindOfClass:NSNumber.class] ||
+            [cell[@"completionPhase"] integerValue]<0 || [cell[@"completionPhase"] integerValue]>5)) return false;
+    }
     return true;
 }
 

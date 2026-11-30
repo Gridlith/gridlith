@@ -69,6 +69,44 @@ static void checkLEDs(void) {
     frame[@"optionPage"]=@1;
     assert(buttonColor(frame,62) && !buttonColor(frame,63) && buttonColor(frame,20) && !buttonColor(frame,21));
 }
+static void checkCompletedCell(void) {
+    resetLEDs();
+    NSMutableDictionary *cell=[@{@"id":@"t4",@"row":@1,@"column":@3,@"completionId":@"receipt-1",
+        @"completing":@YES,@"status":@"done",@"attention":@"none"} mutableCopy];
+    NSMutableDictionary *frame=[@{@"frameKey":@"board",@"cells":@[cell],@"focusedProjectId":@"p2",
+        @"items":@[],@"optionPage":@0,@"scroll":@0,
+        @"rows":@[@{@"row":@1,@"id":@"p2"},@{@"row":@3,@"id":@"p4"}],
+        @"bank":@1,@"banks":@2,@"page":@0,@"pages":@2} mutableCopy];
+    const uint8_t note=87; // Row 1, task column 3 counted from the top left.
+    unsigned lit=0;
+    for (int phase=0;phase<6;phase++) {
+        [messages removeAllObjects];
+        cell[@"completionPhase"]=@(phase);
+        assert(validFrame(frame) && updateLEDs(frame,captureLED));
+        assert([messages containsObject:message(0x90,note,phase%2==0 ? 23 : 0)]);
+        if ([messages containsObject:message(0x90,note,23)]) lit++;
+        assert(!actionFor(frame,0,0x90,note,127));
+        [messages removeAllObjects];
+        assert(updateLEDs(frame,captureLED) && !messages.count);
+    }
+    assert(lit==3 && !animationRunning && !pulseTimer);
+    cell[@"completionPhase"]=@6; assert(!validFrame(frame));
+    frame[@"cells"]=@[]; assert(updateLEDs(frame,captureLED) && !messages.count);
+    assert(buttonColor(frame,42)==126 && buttonColor(frame,40)==123 && !buttonColor(frame,43));
+    assert([actionFor(frame,0,0xb0,42,127)[@"row"] isEqual:@1]);
+    assert([actionFor(frame,0,0xb0,40,127)[@"type"] isEqual:@"project"]);
+    assert(!actionFor(frame,0,0xb0,43,127));
+    assert([actionFor(frame,0,0xb0,44,127)[@"type"] isEqual:@"bank"] && !buttonColor(frame,45));
+    assert([actionFor(frame,0,0xb0,47,127)[@"type"] isEqual:@"page"] && !buttonColor(frame,46));
+    [cell removeObjectForKey:@"completing"];
+    frame[@"cells"]=@[cell];
+    NSDictionary *tap=actionFor(frame,0,0x90,note,127);
+    assert([tap[@"row"] isEqual:@1] && [tap[@"column"] isEqual:@3]);
+    [messages removeAllObjects];
+    assert(updateLEDs(nil,captureLED));
+    assert([messages containsObject:message(0xb0,42,0)] && [messages containsObject:message(0xb0,40,0)]);
+}
+
 // Optional local measurement of the actual dispatch timer with synthetic MIDI output.
 static uint64_t timeStart,lastEdge,onNanos;
 static bool timingOn;
@@ -104,6 +142,7 @@ int main(void) {
         guard=[NSObject new];
         if (getenv("GRIDLITH_MEASURE_PULSE")) { measurePulse(); return 0; }
         checkLEDs();
+        checkCompletedCell();
         FILE *capture=tmpfile();
         int original=dup(STDOUT_FILENO);
         assert(capture && original>=0 && dup2(fileno(capture),STDOUT_FILENO)>=0);

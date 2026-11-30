@@ -12,7 +12,10 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).               |
 | First two buttons above the display | Filter for attention (first) or open the selected document (second).                      |
 | Last button above the display       | Confirm the displayed answer.                                                             |
-| Arrow keys                          | Navigate project banks horizontally and task pages vertically.                            |
+| Scene buttons beside the pads | Focus the project on that row. Press its button again to return to the project matrix. |
+| Arrow keys                          | Navigate task columns horizontally and project rows vertically.                            |
+
+After a confirmed answer, its pad flashes purple three times and stops accepting selections. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
 High-priority requests blink full red. Regular requests blink at half the frequency. Their lit phase alternates the same full red and black on a 7 ms cycle (6 ms lit, 1 ms dark) for a nominal 85.7% red duty cycle. Actual perceived brightness depends on the controller and timing. Viewed requests retain their priority brightness while attention is needed. Immediate User-port messages update only the affected pads, and the helper leaves the shared palette intact. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
 
