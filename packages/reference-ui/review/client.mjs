@@ -69,8 +69,6 @@ function render(frame) {
         grid.append(node('span', ''));
         continue;
       }
-      const item = items.find((i) => i.id === cell.id);
-      const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
       if (cell.completing) {
         const pulse = node('span', '');
         pulse.className = cell.completionPhase % 2 === 0 ? 'completion on' : 'completion';
@@ -79,6 +77,8 @@ function render(frame) {
         grid.append(pulse);
         continue;
       }
+      const item = items.find((i) => i.id === cell.id);
+      const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
       pad.dataset.status = cell.status;
       pad.title = `${item.project} · ${item.title} · ${cell.status}`;
       if (cell.attention === 'human') {
