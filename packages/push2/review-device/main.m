@@ -34,6 +34,10 @@ static const uint8_t buttons[]={20,21,22,23,24,25,26,27,44,45,46,47,62,63,102,10
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
+static unsigned nextPaletteEntry;
+static const uint8_t measuredRegularRed=4; // Observed 172/31/0 on Push 2.
+static uint8_t regularRed=4;
+static int redDistance;
 static const char endpointName[] = "Ableton Push 2 User Port";
 
 static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)/1e9; }
@@ -88,6 +92,21 @@ static void report(NSString *status, NSString *reason) {
     }
 }
 
+// Called under guard on a complete SysEx message, before the input parser consumes EOX.
+static void inspectPaletteReply(const MidiInput *input) {
+    const uint8_t prefix[]={0xf0,0,0x21,0x1d,1,1,4};
+    const uint8_t *v=input->sysex;
+    if (input->sysex_size!=16 || memcmp(v,prefix,sizeof prefix) || !v[7]) return;
+    for (unsigned i=9;i<16;i+=2) if (v[i]>1) return;
+    int r=v[8]+128*v[9], g=v[10]+128*v[11], b=v[12]+128*v[13];
+    if (!r || r>=255 || 5*g>r || 5*b>r) return;
+    int distance=(r-179)*(r-179)+g*g+b*b;
+    if (distance<redDistance) {
+        redDistance=distance;
+        regularRed=v[7];
+    }
+}
+
 static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
     (void)unused;
     @autoreleasepool {
@@ -99,6 +118,7 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                     uint8_t byte = packet->data[j], code=0;
                     bool complete = byte<128 && parser.has_first_data && !parser.sysex_size;
                     uint8_t key = parser.first_data, status = parser.status;
+                    if (byte==0xf7 && mode==MIDI_OWN_USER) inspectPaletteReply(&parser);
                     MidiEvent event = midi_input_byte(&parser,byte,&code);
                     if (event == MIDI_MODE) {
                         mode = midi_observe_mode(mode,code);
@@ -138,11 +158,13 @@ static void resetLEDs(void) {
     memset(padLEDs,0xff,sizeof padLEDs);
     memset(buttonLEDs,0xff,sizeof buttonLEDs);
     animationRunning=false;
+    nextPaletteEntry=0;
+    @synchronized(guard) { regularRed=measuredRegularRed; redDistance=INT_MAX; }
 }
 
 static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LEDWrite write) {
     if (*old==state) return true;
-    if (state==BlinkRed && !write((const uint8_t[]){status,key,0},3)) return false;
+    if ((state>>8) && !write((const uint8_t[]){status,key,0},3)) return false;
     if (!write((const uint8_t[]){status|(state>>8),key,state&127},3)) return false;
     *old=state;
     return true;
@@ -151,10 +173,12 @@ static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LE
 static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
     // A nil frame releases only LEDs initialized during this ownership.
     bool blinking=false;
+    uint8_t dimRed;
+    @synchronized(guard) { dimRed=regularRed; }
     for (unsigned i=0;i<64;i++) {
         if (!frame && padLEDs[i]==UINT16_MAX) continue;
-        uint16_t light=frame ? padLight(frame,36+i) : 0;
-        blinking |= light==BlinkRed;
+        uint16_t light=frame ? padLight(frame,36+i,dimRed) : 0;
+        blinking |= (light>>8)!=0;
         if (!updateLED(0x90,36+i,light,&padLEDs[i],write)) return false;
     }
     for (unsigned i=0;i<sizeof buttons;i++) {
@@ -248,12 +272,20 @@ static void updateDevice(void) {
         fprintf(stderr,"Push 2 released.\n");
         return;
     }
+    // Discover the current palette incrementally without changing colors shared with Live.
+    for (unsigned n=0;n<4 && nextPaletteEntry<128;n++,nextPaletteEntry++) {
+        uint8_t query[]={0xf0,0,0x21,0x1d,1,1,4,(uint8_t)nextPaletteEntry,0xf7};
+        if (!userWrite(query,sizeof query)) {
+            nextPaletteEntry=128; // Keep the best known red when palette queries fail.
+            break;
+        }
+    }
     if (animationRunning && now()>=nextClock) {
         if (!userWrite((const uint8_t[]){0xf8},1)) {
             detach(true); report(@"error", @"midi_write"); return;
         }
-        // 24 ticks per quarter note at 120 bpm on the owned User port.
-        nextClock=MAX(nextClock+1.0/48,now());
+        // 24 ticks per quarter note at 60 bpm on the owned User port.
+        nextClock=MAX(nextClock+1.0/24,now());
     }
     if (!pixels || (!dirty && now()-lastWrite<.8)) return;
     if (dirty) { @synchronized(guard) { shown=nil; } }

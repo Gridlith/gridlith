@@ -14,7 +14,7 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | Last button above the display       | Confirm the displayed answer.                                                             |
 | Arrow keys                          | Navigate project banks horizontally and task pages vertically.                            |
 
-An unread request blinks red. Once inspected, its pad stays solid red while it needs attention. The Push User port drives the blink with MIDI clock. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
+High-priority requests blink full red. Regular requests blink at half that frequency, using the available red nearest 70% red-channel intensity. Once inspected, a request stays solid at its priority color while it needs attention. The helper queries the current palette once per attachment and retains the measured fallback index 4 if no suitable reply arrives. The tested device returned RGB 172/31/0 for that index. The Push User port drives the blink with MIDI clock. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
 
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 

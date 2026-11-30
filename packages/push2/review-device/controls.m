@@ -9,12 +9,15 @@ NSDictionary *selectedItem(NSDictionary *frame) {
     return nil;
 }
 
-uint16_t padLight(NSDictionary *frame, uint8_t note) {
+uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed) {
     for (NSDictionary *cell in frame[@"cells"]) {
         if ([cell[@"row"] integerValue] != 7 - (note - 36) / 8 || [cell[@"column"] integerValue] != (note - 36) % 8) continue;
         id attention = cell[@"attention"];
-        if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO])
-            return [cell[@"unread"] boolValue] ? BlinkRed : 127;
+        if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO]) {
+            bool high = [cell[@"priority"] isEqual:@"high"];
+            uint16_t color = high ? 127 : regularRed;
+            return [cell[@"unread"] boolValue] ? (high ? HighBlink : RegularBlink) | color : color;
+        }
         if ([cell[@"id"] isEqual:frame[@"selectedId"]]) return 122;
         NSDictionary *colors = @{@"blocked":@127, @"failed":@127, @"running":@125, @"done":@126, @"review":@123};
         return (uint8_t)[(colors[cell[@"status"] ?: @""] ?: @124) intValue];
@@ -54,7 +57,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     if (!frameKey.length || !value) return nil;
     NSMutableDictionary *out = [@{@"frameKey":frameKey} mutableCopy];
     if (status == 0x90 && key >= 36 && key <= 99) {
-        if (!padLight(frame,key)) return nil;
+        if (!padLight(frame,key,127)) return nil;
         out[@"type"] = @"pad";
         out[@"row"] = @(7 - (key - 36) / 8);
         out[@"column"] = @((key - 36) % 8);
