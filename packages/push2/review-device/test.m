@@ -65,7 +65,24 @@ int main(void) {
         NSInteger maxAgain;
         assert(![renderFrame(frame,&maxAgain) isEqual:pixels]);
         assert(!actionFor(frame,maximum,0xb0,109,127));
-        frame[@"pending"]=@{@"nonce":@"one-use",@"label":@"Use the revised brief"};
+        frame[@"scroll"]=@0;
+        frame[@"pending"]=@{@"optionId":@"yes",@"nonce":@"one-use",
+            @"label":@"First answer line\nSecond answer line\nThird answer line\nFinal answer line"};
+        NSData *selected=renderFrame(frame,&maximum);
+        // The title, first question lines and option buttons stay in their original positions.
+        const uint8_t *selectedBytes=selected.bytes;
+        for (int y=20; y<85; y++) assert(!memcmp(wire+y*Stride,selectedBytes+y*Stride,940*2));
+        assert(memcmp(wire+134*Stride,selectedBytes+134*Stride,120*2));
+        assert([actionFor(frame,maximum,0xb0,20,127)[@"type"] isEqual:@"option"]);
+        assert(!actionFor(frame,maximum,0xb0,108,127));
+        frame[@"scroll"]=@(maximum-1);
+        NSData *beforeEnd=renderFrame(frame,&maxAgain);
+        frame[@"scroll"]=@(maximum);
+        NSData *atEnd=renderFrame(frame,&maxAgain);
+        const uint8_t *earlier=beforeEnd.bytes,*later=atEnd.bytes;
+        for (int y=20; y<84; y++) assert(!memcmp(earlier+y*Stride,later+y*Stride,940*2));
+        assert(memcmp(earlier+86*Stride,later+86*Stride,38*Stride));
+        assert(!memcmp(earlier+134*Stride,later+134*Stride,26*Stride));
         NSDictionary *confirm=actionFor(frame,maximum,0xb0,109,127);
         assert([confirm[@"nonce"] isEqual:@"one-use"] && [confirm[@"frameKey"] isEqual:@"v1"]);
         assert(!actionFor(frame,maximum,0xb0,109,0));

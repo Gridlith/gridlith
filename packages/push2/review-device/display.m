@@ -31,6 +31,27 @@ static void bar(CGContextRef ctx, CGFloat top, CGFloat h, CGFloat r, CGFloat g, 
     CGContextFillRect(ctx, CGRectMake(0,Height-top-h,Width,h));
 }
 
+static NSArray *wrappedLines(NSString *text, BOOL strong) {
+    NSAttributedString *styled = textStyle(text,17,strong,.94);
+    CTTypesetterRef setter = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)styled);
+    NSMutableArray *lines = [NSMutableArray array];
+    for (CFIndex offset=0; offset<(CFIndex)text.length;) {
+        CFIndex length = MAX(1,CTTypesetterSuggestLineBreak(setter,offset,938));
+        CTLineRef line = CTTypesetterCreateLine(setter,CFRangeMake(offset,length));
+        [lines addObject:CFBridgingRelease(line)];
+        offset+=length;
+    }
+    CFRelease(setter);
+    return lines;
+}
+
+static void drawLines(CGContextRef ctx, NSArray *lines, NSInteger start, NSInteger rows, NSInteger baseline) {
+    for (NSInteger n=0;n<rows && start+n<(NSInteger)lines.count;n++) {
+        CGContextSetTextPosition(ctx,6,Height-(baseline+n*19));
+        CTLineDraw((__bridge CTLineRef)lines[start+n],ctx);
+    }
+}
+
 NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSMutableData *rgba = [NSMutableData dataWithLength:Width*Height*4];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -41,7 +62,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     bar(ctx,0,Height,0.025,0.04,0.06);
     NSDictionary *item = selectedItem(frame);
     NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", @"Next request", @"", @"", @"", @"", pending ? @"Cancel" : @"", pending ? @"Confirm" : @""];
+    NSArray *top = @[@"Attention", @"Next request", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *position = [NSString stringWithFormat:@"%@  ·  Bank %ld/%ld  ·  Page %ld/%ld",
@@ -50,14 +71,12 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)MAX(1,[frame[@"pages"] integerValue])];
     lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
     bar(ctx,19,1,.13,.29,.34);
-    NSString *title = pending ? @"Review your answer" : stringField(item[@"title"]);
+    NSString *title = stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     lineAt(ctx,textStyle(title,21,YES,1),6,42,942);
     NSString *body = stringField(item[@"text"]);
     NSString *notice = stringField(frame[@"notice"]);
-    if (pending) body = [NSString stringWithFormat:@"Answer: %@\nQuestion: %@\n%@",
-        stringField(pending[@"label"]),stringField(item[@"title"]),body];
-    else if (title.length > 68) body = [NSString stringWithFormat:@"%@\n%@",title,body];
+    if (title.length > 68) body = [NSString stringWithFormat:@"%@\n%@",title,body];
     NSDictionary *receipt = [frame[@"receipt"] isKindOfClass:NSDictionary.class] ? frame[@"receipt"] : nil;
     if (!pending && stringField(receipt[@"label"]).length)
         body = [NSString stringWithFormat:@"%@\nLast recorded: %@ — %@",body,
@@ -65,30 +84,19 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     if ([notice isEqualToString:@"Choose a pad to inspect its task."] && item) notice = @"";
     if (notice.length) body = body.length ? [NSString stringWithFormat:@"%@\n%@",notice,body] : notice;
     if (!body.length) body = @"Choose a lit pad to inspect its task.";
-    NSAttributedString *styled = textStyle(body,17,NO,.94);
-    CTTypesetterRef setter = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)styled);
-    NSMutableArray<NSValue *> *lines = [NSMutableArray array];
-    CFIndex i=0;
-    while (i<(CFIndex)body.length) {
-        CFIndex count = MAX(1,CTTypesetterSuggestLineBreak(setter,i,938));
-        [lines addObject:[NSValue valueWithRange:NSMakeRange(i,count)]];
-        i+=count;
-    }
-    const NSInteger visible = 4;
-    *maxScroll = MAX(0, (NSInteger)lines.count-visible);
-    NSInteger start = MIN(MAX(0,[frame[@"scroll"] integerValue]),*maxScroll);
-    for (NSInteger n=0;n<visible && start+n<(NSInteger)lines.count;n++) {
-        NSRange range = [lines[start+n] rangeValue];
-        CTLineRef line = CTTypesetterCreateLine(setter,CFRangeMake(range.location,range.length));
-        CGContextSetTextPosition(ctx,6,Height-(62+n*19));
-        CTLineDraw(line,ctx);
-        CFRelease(line);
-    }
-    CFRelease(setter);
+    NSArray *question = wrappedLines(body,NO);
+    NSArray *answer = pending ? wrappedLines([@"Selected: " stringByAppendingString:stringField(pending[@"label"])],YES) : @[];
+    NSInteger questionRows = pending ? 2 : 4;
+    NSInteger questionOverflow = MAX(0,(NSInteger)question.count-questionRows);
+    NSInteger answerOverflow = MAX(0,(NSInteger)answer.count-2);
+    *maxScroll = questionOverflow + answerOverflow;
+    NSInteger offset = MIN(MAX(0,[frame[@"scroll"] integerValue]),*maxScroll);
+    drawLines(ctx,question,MIN(offset,questionOverflow),questionRows,62);
+    drawLines(ctx,answer,MAX(0,offset-questionOverflow),2,100);
     if (*maxScroll) {
         CGContextSetRGBFillColor(ctx,.3,.8,.85,1);
-        CGFloat h=MAX(5,76*visible/(CGFloat)lines.count);
-        CGContextFillRect(ctx,CGRectMake(952,Height-48-h-(76-h)*start / *maxScroll,3,h));
+        CGFloat h=MAX(5,76*4/(CGFloat)(4+*maxScroll));
+        CGContextFillRect(ctx,CGRectMake(952,Height-48-h-(76-h)*offset / *maxScroll,3,h));
     }
     NSArray *options = item[@"options"];
     NSUInteger base = [frame[@"optionPage"] unsignedIntegerValue]*6;
@@ -97,7 +105,14 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         NSString *label = @"";
         if (slot == 6) label = [item[@"canFocus"] boolValue] ? @"Focus" : @"";
         else if (slot == 7) label = [item[@"canDocs"] boolValue] ? @"Docs" : @"";
-        else if (base+slot < options.count) label = stringField(options[base+slot][@"label"]);
+        else if (base+slot < options.count) {
+            NSDictionary *option = options[base+slot];
+            label = stringField(option[@"label"]);
+            if ([option[@"id"] isEqual:pending[@"optionId"]]) {
+                CGContextSetRGBFillColor(ctx,.12,.43,.48,1);
+                CGContextFillRect(ctx,CGRectMake(slot*120,0,119,26));
+            }
+        }
         lineAt(ctx,textStyle(label,15,YES,1),slot*120+5,153,111);
     }
     CGContextRelease(ctx);

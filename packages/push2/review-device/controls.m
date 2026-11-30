@@ -52,7 +52,6 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
             case 27: out[@"type"] = @"docs"; break;
             case 102: out[@"type"] = @"attention"; break;
             case 103: out[@"type"] = @"next"; break;
-            case 108: out[@"type"] = @"cancel"; break;
             case 44: case 45: out[@"type"] = @"bank"; out[@"delta"] = @(key==44 ? -1 : 1); break;
             case 46: case 47: out[@"type"] = @"page"; out[@"delta"] = @(key==46 ? -1 : 1); break;
             case 62: case 63: out[@"type"] = @"options"; out[@"delta"] = @(key==62 ? -1 : 1); break;
