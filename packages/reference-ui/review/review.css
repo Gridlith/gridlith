@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+:root {
+  color-scheme: dark;
+  font: 16px system-ui;
+  background: #16191f;
+  color: #f1f4f9;
+}
+body {
+  margin: 0;
+}
+header {
+  font-weight: 700;
+  padding: 1rem 3vw;
+  border-bottom: 1px solid #414753;
+}
+main {
+  padding: 0 3vw 2rem;
+}
+h1 {
+  font-size: 2.2rem;
+}
+button {
+  padding: 0.65rem;
+  border: 1px solid #697282;
+  border-radius: 0.4rem;
+  background: #2c3440;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+button:focus-visible {
+  outline: 3px solid #f7cd83;
+}
+button[aria-pressed="true"] {
+  border: 2px solid #91e8ce;
+  background: #25473d;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+nav,
+aside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.7rem 0;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);
+  gap: 1.4rem;
+}
+#grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+}
+#grid button {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+  min-height: 3.2rem;
+  padding: 0.25rem;
+}
+#grid span {
+  background: #20242c;
+  border-radius: 0.25rem;
+}
+#detail {
+  background: #212731;
+  border-radius: 0.6rem;
+  padding: 1.2rem;
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.55;
+  max-height: 18rem;
+  overflow: auto;
+}
+#detail h2 {
+  margin-top: 0;
+}
+@media (max-width: 800px) {
+  .workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  #detail {
+    align-self: stretch;
+  }
+  #grid button {
+    font-size: 0.67rem;
+  }
+}

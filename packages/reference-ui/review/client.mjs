@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+const $ = (id) => document.getElementById(id);
+let state,
+  lastRender,
+  busy = false;
+const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+function button(label, action, disabled = false, pressed) {
+  const el = node('button', label);
+  el.type = 'button';
+  el.disabled = disabled;
+  if (pressed !== undefined) el.setAttribute('aria-pressed', String(pressed));
+  el.dataset.action = JSON.stringify(action);
+  // Each click refers to the frame actually rendered with this control.
+  const event = { ...action, frameKey: state.frameKey };
+  el.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const reply = await fetch('/act', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(event),
+      });
+      if (!reply.ok) $('connection').textContent = 'Session unavailable. Reopen the matrix from Gridlith.';
+    } catch {
+      $('connection').textContent = 'Connection lost.';
+    } finally {
+      busy = false;
+    }
+  };
+  return el;
+}
+function render(frame) {
+  const key = JSON.stringify(frame);
+  if (key === lastRender) return;
+  const focused = document.activeElement?.dataset.action;
+  state = frame;
+  lastRender = key;
+  const { cells, items, pending, receipt } = state;
+  $('connection').textContent = state.notice;
+  const controls = $('controls');
+  controls.replaceChildren(
+    button('Attention only', { type: 'attention' }, false, state.attentionOnly),
+    button('Next question', { type: 'next' }),
+    button('Previous bank', { type: 'bank', delta: -1 }, state.bank === 0),
+    node('span', `Bank ${state.bank + 1} / ${state.banks}`),
+    button('Next bank', { type: 'bank', delta: 1 }, state.bank + 1 >= state.banks),
+    button('Previous page', { type: 'page', delta: -1 }, state.page === 0),
+    node('span', `Page ${state.page + 1} / ${state.pages}`),
+    button('Next page', { type: 'page', delta: 1 }, state.page + 1 >= state.pages),
+  );
+  const grid = $('grid');
+  grid.replaceChildren();
+  for (let row = 0; row < 8; row++)
+    for (let column = 0; column < 8; column++) {
+      const cell = cells.find((c) => c.row === row && c.column === column);
+      if (!cell) {
+        grid.append(node('span', ''));
+        continue;
+      }
+      const item = items.find((i) => i.id === cell.id);
+      const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
+      pad.title = `${item.project} · ${item.title} · ${cell.status}`;
+      grid.append(pad);
+    }
+  const detail = $('detail');
+  detail.replaceChildren();
+  const item = items.find((i) => i.id === state.selectedId);
+  if (item) {
+    detail.append(node('small', item.project), node('h2', item.title));
+    const body = node('pre', item.text);
+    detail.append(body);
+    body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
+    const nav = node('aside', '');
+    nav.append(
+      button('Scroll up', { type: 'scroll', delta: -1 }),
+      button('Scroll down', { type: 'scroll', delta: 1 }),
+      button('Focus source', { type: 'focus' }, !item.canFocus),
+      button('Open document', { type: 'docs' }, !item.canDocs),
+    );
+    detail.append(nav);
+    if (pending) {
+      detail.append(
+        node('p', `Submit “${pending.label}” for “${item.title}”?`),
+        button('Confirm answer', { type: 'confirm', nonce: pending.nonce }, state.submitting),
+        button('Cancel', { type: 'cancel' }),
+      );
+    } else if (item.options.length) {
+      const choices = node('aside', '');
+      item.options.slice(state.optionPage * 6, state.optionPage * 6 + 6).forEach((option, index) => {
+        choices.append(button(option.label, { type: 'option', index }, state.submitting));
+      });
+      detail.append(choices);
+      if (item.options.length > 6)
+        detail.append(
+          button('Previous choices', { type: 'options', delta: -1 }, state.optionPage === 0),
+          button(
+            'More choices',
+            { type: 'options', delta: 1 },
+            (state.optionPage + 1) * 6 >= item.options.length,
+          ),
+        );
+    }
+  } else detail.append(node('p', 'Select a task to read its latest update.'));
+  $('result').textContent = receipt ? `Last recorded answer · ${receipt.title} · ${receipt.label}` : '';
+  if (focused)
+    [...document.querySelectorAll('button')]
+      .find((b) => b.dataset.action === focused && !b.disabled)
+      ?.focus({ preventScroll: true });
+}
+const ticket = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+if (ticket)
+  await fetch('/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket }),
+  });
+const stream = new EventSource('/events');
+stream.onmessage = (event) => render(JSON.parse(event.data));
+stream.onerror = () => {
+  lastRender = undefined;
+  $('connection').textContent = 'Disconnected. Reopen Session matrix from the Gridlith app.';
+  $('controls').replaceChildren();
+  $('grid').replaceChildren();
+  $('detail').replaceChildren();
+  $('result').textContent = '';
+};

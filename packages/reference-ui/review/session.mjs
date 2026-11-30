@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createHash, randomUUID } from 'node:crypto';
+
+export function createSession(source, { openLink, changed = () => {} }) {
+  let records = [],
+    selectedId = null,
+    pending = null,
+    receipt = null;
+  let bank = 0,
+    page = 0,
+    scroll = 0,
+    optionPage = 0,
+    attentionOnly = false;
+  let loaded = false;
+  let notice = 'Loading questions…',
+    freshUntil = 0,
+    refreshing,
+    submitting = false;
+  const settled = new Set();
+  const selected = () => records.find((item) => item.id === selectedId);
+  const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
+  function select(id) {
+    selectedId = id;
+    pending = null;
+    scroll = optionPage = 0;
+  }
+  function layout() {
+    const projects = new Map();
+    for (const item of records) {
+      const project = item.projectId || 'questions';
+      if (!projects.has(project)) projects.set(project, []);
+      projects.get(project).push(item);
+    }
+    const groups = [...projects.values()];
+    bank = Math.min(bank, Math.max(0, Math.ceil(groups.length / 8) - 1));
+    const columns = groups.slice(bank * 8, bank * 8 + 8);
+    const pages = Math.max(1, ...columns.map((group) => Math.ceil(group.length / 8)));
+    page = Math.min(page, pages - 1);
+    const cells = columns.flatMap((items, column) =>
+      items.slice(page * 8, page * 8 + 8).flatMap((item, row) => {
+        if (attentionOnly && !item.options.length) return [];
+        return [
+          {
+            row,
+            column,
+            id: item.id,
+            status: item.status || 'review',
+            attention: item.options.length ? 'human' : 'none',
+          },
+        ];
+      }),
+    );
+    return { cells, pages, banks: Math.max(1, Math.ceil(groups.length / 8)) };
+  }
+  function frame() {
+    const grid = layout();
+    const ids = new Set([...grid.cells.map((cell) => cell.id), selectedId]);
+    const items = records
+      .filter((item) => ids.has(item.id))
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        text: item.text,
+        revision: item.revision,
+        options: item.options,
+        project: item.projectName || item.projectId || 'Questions',
+        canFocus: !!item.sourceUrl,
+        canDocs: !!item.docsUrl,
+      }));
+    const key = JSON.stringify([
+      bank,
+      page,
+      grid.cells,
+      selectedId,
+      identity(selected()),
+      optionPage,
+      pending?.nonce,
+      attentionOnly,
+    ]);
+    return {
+      ...grid,
+      items,
+      selectedId,
+      scroll,
+      optionPage,
+      pending,
+      notice,
+      receipt,
+      bank,
+      page,
+      attentionOnly,
+      submitting,
+      frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
+    };
+  }
+  async function refresh() {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      try {
+        const latest = await source.list();
+        const before = identity(selected());
+        records = latest.filter((item) => !settled.has(identity(item)));
+        if (!loaded || (selectedId && (!selected() || identity(selected()) !== before)))
+          select(selected()?.id || records[0]?.id || null);
+        loaded = true;
+        freshUntil = Date.now() + 30000;
+        if (!records.length)
+          notice = receipt
+            ? `Recorded: ${receipt.label}. No open questions.`
+            : 'No open questions for this viewer.';
+        else if (!pending && !receipt) notice = 'Choose a pad to inspect its task.';
+      } catch {
+        records = [];
+        loaded = false;
+        select(null);
+        receipt = null;
+        freshUntil = 0;
+        notice = 'Source unavailable. Check the viewer and connection.';
+      }
+      changed();
+    })().finally(() => {
+      refreshing = undefined;
+    });
+    return refreshing;
+  }
+  async function act(event) {
+    if (submitting || !event || event.frameKey !== frame().frameKey) return;
+    if (Date.now() >= freshUntil) {
+      await refresh();
+      return;
+    }
+    const item = selected(),
+      delta = Math.sign(Number(event.delta)) || 0;
+    switch (event.type) {
+      case 'pad': {
+        const cell = layout().cells.find((c) => c.column === event.column && c.row === event.row);
+        if (cell) select(cell.id);
+        break;
+      }
+      case 'scroll':
+        scroll = Math.max(0, Math.min(item?.text.length || 0, scroll + delta));
+        break;
+      case 'attention':
+        attentionOnly = !attentionOnly;
+        select(null);
+        break;
+      case 'bank':
+        bank = Math.max(0, Math.min(layout().banks - 1, bank + delta));
+        page = 0;
+        select(null);
+        break;
+      case 'page':
+        page = Math.max(0, Math.min(layout().pages - 1, page + delta));
+        select(null);
+        break;
+      case 'next': {
+        const tasks = records.filter((record) => record.options.length);
+        const next = tasks[(tasks.findIndex((r) => r.id === selectedId) + 1) % tasks.length];
+        if (next) {
+          const projects = [...new Set(records.map((r) => r.projectId || 'questions'))];
+          bank = Math.floor(projects.indexOf(next.projectId || 'questions') / 8);
+          page = Math.floor(
+            records
+              .filter((r) => (r.projectId || 'questions') === (next.projectId || 'questions'))
+              .findIndex((r) => r.id === next.id) / 8,
+          );
+          select(next.id);
+        }
+        break;
+      }
+      case 'options':
+        pending = null;
+        optionPage = Math.max(
+          0,
+          Math.min(Math.ceil((item?.options.length || 0) / 6) - 1, optionPage + delta),
+        );
+        break;
+      case 'option': {
+        if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6 || pending) return;
+        scroll = 0;
+        const opt = item?.options[optionPage * 6 + event.index];
+        if (opt)
+          pending = {
+            id: item.id,
+            revision: item.revision,
+            optionId: opt.id,
+            label: opt.label,
+            nonce: randomUUID(),
+          };
+        break;
+      }
+      case 'cancel':
+        scroll = 0;
+        pending = null;
+        break;
+      case 'focus':
+      case 'docs':
+        if (item) await openLink(item, event.type);
+        break;
+      case 'confirm': {
+        if (!item || !pending || event.nonce !== pending.nonce) return;
+        const intent = pending,
+          fingerprint = identity(item);
+        submitting = true;
+        pending = null;
+        notice = 'Checking the current question…';
+        changed();
+        try {
+          await refresh();
+          if (identity(selected()) !== fingerprint) {
+            notice = 'Question changed. Review it again.';
+            break;
+          }
+          await source.answer({
+            id: intent.id,
+            revision: intent.revision,
+            optionId: intent.optionId,
+            confirmed: true,
+          });
+          settled.add(fingerprint);
+          receipt = { title: item.title, label: intent.label };
+          notice = `Answer recorded: ${intent.label}`;
+          await refresh();
+        } catch {
+          await refresh();
+          notice = 'Submission could not be confirmed. Check the source before trying again.';
+        } finally {
+          submitting = false;
+          changed();
+        }
+        break;
+      }
+      default:
+        return;
+    }
+    changed();
+  }
+  return { frame, refresh, act };
+}
