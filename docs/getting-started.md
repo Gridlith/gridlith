@@ -6,6 +6,8 @@ Use the session matrix to find work that needs your attention and inspect its ev
 
 Open the locally built Gridlith installer, then open **Gridlith** from Applications. Choose the demo for practice or configure your Paperclip viewer and the issue containing a question addressed to you. The app opens a paired Session matrix and connects the Push 2 User port and display. Both surfaces show the same selected task. Press a choice to see its answer beneath the question. Press another choice to compare. The upper-right Confirm button submits the selected answer. To try scrolling, open the demo, select **Choose a hardware test path**, and press the second choice below the display. Turn the rightmost encoder above the display until you reach “End of walkthrough.” The Focus and Docs actions open the selected source or configured project document on your Mac. [Installer and source settings](../packaging/macos/README.md) · [Device controls](../packages/push2/review-device/README.md)
 
+In the installed demo, compare the first two pads in the leftmost column. **Choose a hardware test path** is a regular-priority decision. **Choose the render format** holds up a render agent and has high priority. High-priority requests blink bright red. Regular requests blink half as often in a dimmer red. Opening either request stops its blink and preserves its priority color.
+
 ## Start the app
 
 If you already have Gridlith checked out, open a terminal in that repository. To create a new checkout, clone the repository and enter it.

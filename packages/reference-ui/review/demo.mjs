@@ -4,6 +4,7 @@ import { snapshot } from '../fixture.mjs';
 // The first lit pad provides a repeatable scroll check for the physical display.
 const scrollQuestion = {
   id: 'walkthrough-review',
+  priority: 'regular',
   title: 'Choose a hardware test path',
   text: 'Which path should the operator take when checking the Session matrix?',
   options: [
@@ -44,6 +45,9 @@ export function createDemo() {
             projectId: project.id,
             projectName: project.name,
             status: task.status,
+            blocking: entities.some(
+              (e) => e.type === 'attention' && e.taskId === task.id && e.blocking && !e.resolved,
+            ),
             revision: answered.has(task.id) ? '2' : '1',
             options,
             text: options.length
@@ -59,15 +63,32 @@ export function createDemo() {
                   : `Latest task status: ${task.status}`),
           };
         });
-      if (!answered.has(scrollQuestion.id)) {
-        tasks.unshift({
-          ...scrollQuestion,
-          projectId: tasks[0].projectId,
-          projectName: tasks[0].projectName,
-          status: 'review',
-          revision: '1',
-        });
-      }
+      const examples = [
+        scrollQuestion,
+        {
+          id: 'render-queue',
+          title: 'Choose the render format',
+          text: 'The render agent is waiting for the output format before it can start the mix export. Which format should it use?',
+          priority: 'high',
+          blocking: true,
+          options: [
+            { id: 'wav', label: 'Export the mix as WAV.' },
+            { id: 'flac', label: 'Export the mix as FLAC.' },
+          ],
+        },
+      ];
+      const firstProject = tasks[0];
+      tasks.unshift(
+        ...examples
+          .filter((item) => !answered.has(item.id))
+          .map((item) => ({
+            ...item,
+            projectId: firstProject.projectId,
+            projectName: firstProject.projectName,
+            status: 'review',
+            revision: '1',
+          })),
+      );
       return tasks;
     },
     async answer({ id, revision, optionId }) {

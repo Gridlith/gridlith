@@ -214,3 +214,31 @@ test('read indicators follow explicit views of each visible question revision ac
   await session.refresh();
   assert.equal(session.frame().canNext, false);
 });
+
+test('priority applies to unread and viewed questions and an explicit block outranks regular', async () => {
+  let priority = 'regular';
+  let blocking = false;
+  const item = {
+    id: 'format',
+    title: 'Format',
+    revision: 'r1',
+    text: 'Which format?',
+    options: [{ id: 'wav', label: 'WAV' }],
+  };
+  const session = createSession({ list: async () => [{ ...item, priority, blocking }] }, {});
+  await session.refresh();
+  const cell = () => session.frame().cells[0];
+  assert.equal(cell().priority, 'regular');
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey });
+  blocking = true;
+  await session.refresh();
+  assert.equal(cell().unread, false);
+  assert.equal(cell().priority, 'high');
+  blocking = false;
+  priority = 'high';
+  await session.refresh();
+  assert.equal(cell().priority, 'high');
+  priority = 'regular';
+  await session.refresh();
+  assert.equal(cell().priority, 'regular');
+});

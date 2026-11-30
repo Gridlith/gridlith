@@ -73,6 +73,7 @@ export function createSession(
             id: item.id,
             status: item.status || 'review',
             attention: item.options.length ? 'human' : 'none',
+            priority: item.blocking === true || item.priority === 'high' ? 'high' : 'regular',
             unread: !!item.options.length && !viewed.has(viewKey(item)),
           },
         ];

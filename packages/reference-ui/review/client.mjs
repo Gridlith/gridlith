@@ -63,7 +63,8 @@ function render(frame) {
       pad.title = `${item.project} · ${item.title} · ${cell.status}`;
       if (cell.attention === 'human') {
         pad.dataset.attention = cell.unread ? 'unread' : 'read';
-        const label = cell.unread ? 'Unread question' : 'Read question';
+        pad.dataset.priority = cell.priority === 'high' ? 'high' : 'regular';
+        const label = `${cell.unread ? 'Unread' : 'Read'} question, ${pad.dataset.priority} priority`;
         pad.title += ` · ${label}`;
         pad.setAttribute('aria-label', `${item.title}, ${label}`);
       }

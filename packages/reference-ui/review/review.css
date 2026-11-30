@@ -63,19 +63,27 @@ aside {
   padding: 0.25rem;
 }
 #grid button[data-attention] {
-  background-color: #883c41;
+  --attention-bright: #883c41;
+  --attention-low: #4b2429;
+  --blink-period: 1.8s;
+  background-color: var(--attention-bright);
+}
+#grid button[data-attention][data-priority="regular"] {
+  --attention-bright: color-mix(in srgb, #883c41 70%, black);
+  --attention-low: color-mix(in srgb, #4b2429 70%, black);
+  --blink-period: 3.6s;
 }
 #grid button[data-attention="unread"]::before {
   content: "● ";
 }
 @media (prefers-reduced-motion: no-preference) {
   #grid button[data-attention="unread"] {
-    animation: unread-question 1.8s ease-in-out infinite;
+    animation: unread-question var(--blink-period) ease-in-out infinite;
   }
 }
 @keyframes unread-question {
   50% {
-    background-color: #4b2429;
+    background-color: var(--attention-low);
   }
 }
 #grid span {
