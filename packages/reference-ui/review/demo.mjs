@@ -12,8 +12,8 @@ const scrollQuestion = {
       id: 'walkthrough',
       label: [
         'Walk through the full handoff. Start with the first bank of pads and select the task that needs a decision.',
-        'Read the latest question on the display. Turn the first encoder slowly to follow this answer line by line.',
-        'Compare the available choices and return to this one. The pad should still point to the same task, and the question title should stay in place.',
+        'Read the latest question on the display. Turn the rightmost encoder above the display slowly to follow this answer line by line.',
+        'Compare the available choices and return to this one. When you switch answers, check that the first line shows the same task and question again.',
         'Open the supporting document on the Mac and check the proposed change against the project brief. Then return to the controller and find the item again.',
         'Before handing the work over, read the selected answer to the end. Confirm only when it says what you intend to record.',
         'End of walkthrough.',
