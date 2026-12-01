@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // This script runs in the macOS automation process. It never evaluates code in a webpage.
 function resource(address) {
-  const chat = /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?(?:[?#].*)?$/.exec(address);
+  const chat =
+    /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?(?:[?#].*)?$/.exec(address);
   if (chat) return `chat:${chat[1]}`;
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i.exec(
     address,

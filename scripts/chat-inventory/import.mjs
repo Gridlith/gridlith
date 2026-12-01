@@ -15,37 +15,64 @@ async function privateJson(path) {
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const s = await fd.stat();
-    if (!s.isFile() || s.uid !== process.getuid() || (s.mode & 0o077) || s.size > limit)
+    if (!s.isFile() || s.uid !== process.getuid() || s.mode & 0o077 || s.size > limit)
       throw Error('Expected an owner-only regular input file.');
     return JSON.parse(await fd.readFile('utf8'));
-  } finally { await fd.close(); }
+  } finally {
+    await fd.close();
+  }
 }
 
 export async function publish(input, dir = root) {
   const directory = await lstat(dir);
-  if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077))
+  if (!directory.isDirectory() || directory.uid !== process.getuid() || directory.mode & 0o077)
     throw Error('Expected a private Gridlith directory.');
   const config = await privateJson(join(dir, 'portfolio.json'));
   const scope = Object.fromEntries(scopeKeys.map((k) => [k, config[k]]));
-  if (input.version !== 1 || !scopeKeys.every((k) => typeof scope[k] === 'string' && scope[k] === input.scope?.[k]))
+  if (
+    input.version !== 1 ||
+    !scopeKeys.every((k) => typeof scope[k] === 'string' && scope[k] === input.scope?.[k])
+  )
     throw Error('Snapshot and registered portfolio must have the same scope.');
   const previous = await loadChatInventory(config, dir);
   if (previous && Date.parse(input.observedAt) < Date.parse(previous.observedAt))
     throw Error('Refusing an older observation.');
-  const chats = input.chats.map(({source,id,title,state,updatedAt,nativeProject,priority}) => ({
-    source,id,title,state,updatedAt,...(nativeProject && {nativeProject:{id:nativeProject.id,name:nativeProject.name}}),
-    ...(priority && {priority})
+  const chats = input.chats.map(({ source, id, title, state, updatedAt, nativeProject, priority }) => ({
+    source,
+    id,
+    title,
+    state,
+    updatedAt,
+    ...(nativeProject && { nativeProject: { id: nativeProject.id, name: nativeProject.name } }),
+    ...(priority && { priority }),
   }));
-  const inventory = { version: 1, scope, observedAt: input.observedAt, chats, bindings: previous?.bindings ?? [] };
+  const inventory = {
+    version: 1,
+    scope,
+    observedAt: input.observedAt,
+    chats,
+    bindings: previous?.bindings ?? [],
+  };
+  if (input.syncThreadId && config.threads?.some((t) => t.threadId === input.syncThreadId))
+    inventory.syncThreadId = input.syncThreadId;
   inventorySnapshot(inventory, [], []);
   const data = JSON.stringify(inventory);
   if (Buffer.byteLength(data) > limit) throw Error('Chat inventory is too large.');
-  const temp = join(dir, '.inventory-' + randomUUID());
+  const temp = join(dir, `.inventory-${randomUUID()}`);
   const file = await open(temp, 'wx', 0o600);
   try {
-    try { await file.writeFile(data); await file.sync(); } finally { await file.close(); }
+    try {
+      await file.writeFile(data);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temp, join(dir, 'chat-inventory.json'));
-  } finally { await unlink(temp).catch((e) => { if(e.code !== 'ENOENT') throw e; }); }
+  } finally {
+    await unlink(temp).catch((e) => {
+      if (e.code !== 'ENOENT') throw e;
+    });
+  }
   return chats.length;
 }
 
