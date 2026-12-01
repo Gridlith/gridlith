@@ -75,14 +75,18 @@ export async function loadChatInventory(config, directory) {
   }
 }
 
+export function inventoryActivityRevision(item, state) {
+  return createHash('sha256')
+    .update(JSON.stringify([item.id, item.title, state, item.updatedAt]))
+    .digest('hex');
+}
+
 function withActivity(item, state) {
   const source = item.inventorySource === 'codex' ? 'Codex' : 'ChatGPT';
   return {
     ...item,
     text: `${source} · ${state}. Last updated ${item.updatedAt}.`,
-    revision: createHash('sha256')
-      .update(JSON.stringify([item.id, item.title, state, item.updatedAt]))
-      .digest('hex'),
+    revision: inventoryActivityRevision(item, state),
     status: statuses[state],
     needsAttention: state === 'attention',
   };

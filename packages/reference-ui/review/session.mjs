@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
-import { inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
+import { inventoryActivityRevision, inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
@@ -69,9 +69,9 @@ export function createSession(
   const canCloseTab = (item) => !!macControl && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
-  const viewKey = (item) =>
+  const viewKey = (item, revision = item.revision) =>
     createHash('sha256')
-      .update(JSON.stringify([item.id, item.revision]))
+      .update(JSON.stringify([item.id, revision]))
       .digest('hex');
   const needsAttention = (item) => !!item && (item.needsAttention === true || item.options.length > 0);
   function markViewed(item) {
@@ -459,11 +459,19 @@ export function createSession(
             (source.listSnapshot || !settled.has(identity(item)))
           );
         });
-        // An enrolled conversation can ask again without changing its text revision.
+        // Both enrolled and imported chats can ask again without a new text or collector timestamp.
         // Only confirmed activity clears a prior read. An unavailable observation is inconclusive.
         for (const item of active) {
-          if (directThread(item) && !needsAttention(item) && ['running', 'idle'].includes(item.status)) {
-            const key = viewKey(item);
+          const imported = item.sourceKind === 'chat-inventory';
+          if (
+            (directThread(item) || imported) &&
+            !needsAttention(item) &&
+            ['running', 'idle'].includes(item.status)
+          ) {
+            const key = viewKey(
+              item,
+              imported ? inventoryActivityRevision(item, 'attention') : item.revision,
+            );
             if (viewed.delete(key)) onAttentionCleared(key);
           }
         }
