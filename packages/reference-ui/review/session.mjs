@@ -37,6 +37,7 @@ export function createSession(
     activeChatCount = 0,
     chatgptActivityUnavailable = true;
   let loaded = false;
+  const choosePad = 'Choose a pad to inspect its task.';
   let notice = 'Loading questions…',
     freshUntil = 0,
     refreshing,
@@ -387,7 +388,12 @@ export function createSession(
       scroll,
       optionPage,
       pending,
-      notice,
+      notice:
+        notice === choosePad && !grid.cells.some((cell) => !cell.completing)
+          ? activeChatsOnly && !attentionOnly && !focusedProjectId
+            ? 'No tasks in this view. Switch to All chats to see idle conversations.'
+            : 'No tasks match this view.'
+          : notice,
       receipt,
       draft: draft && {
         ...draft,
@@ -524,7 +530,7 @@ export function createSession(
           notice = receipt
             ? `Recorded: ${receipt.label}. No open questions.`
             : 'No open tasks for this viewer.';
-        else if (!pending && !receipt) notice = 'Choose a pad to inspect its task.';
+        else if (!pending && !receipt) notice = choosePad;
       } catch {
         unavailable();
       }

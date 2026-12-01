@@ -517,3 +517,25 @@ test('enrolled chat re-arms unread on a new attention episode with identical tex
   await session.refresh();
   assert.equal(session.frame().cells[0].unread, true);
 });
+
+test('the idle-only Active view offers All chats immediately and reflects a filter toggle', async () => {
+  const item = {
+    id: 'idle',
+    projectId: 'p',
+    sourceKind: 'chat-inventory',
+    title: 'Chat',
+    text: '',
+    revision: '1',
+    status: 'idle',
+    options: [],
+  };
+  const session = createSession({ list: async () => [item] }, {});
+  await session.refresh();
+  assert.equal(session.frame().cells.length, 0);
+  assert.match(session.frame().notice, /Switch to All chats/);
+  await session.act({ type: 'toggleChatView', frameKey: session.frame().frameKey });
+  assert.equal(session.frame().cells.length, 1);
+  assert.match(session.frame().notice, /Choose a pad/);
+  await session.act({ type: 'attention', frameKey: session.frame().frameKey });
+  assert.match(session.frame().notice, /No tasks match/);
+});
