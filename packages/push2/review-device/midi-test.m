@@ -137,6 +137,13 @@ static void checkCompletedCell(void) {
     frame[@"cells"]=@[cell];
     NSDictionary *tap=actionFor(frame,0,0x90,note,127);
     assert([tap[@"row"] isEqual:@1] && [tap[@"column"] isEqual:@3]);
+    frame[@"activeChatsOnly"]=@YES; frame[@"activeChatCount"]=@(-1);
+    assert(!validFrame(frame));
+    frame[@"activeChatCount"]=@0;
+    assert(validFrame(frame) && updateLEDs(frame,captureLED));
+    assert([messages containsObject:message(0xb0,ChatViewCC,126)]);
+    frame[@"activeChatsOnly"]=@NO;
+    assert(updateLEDs(frame,captureLED) && [messages containsObject:message(0xb0,ChatViewCC,123)]);
     [messages removeAllObjects];
     assert(updateLEDs(nil,captureLED));
     assert([messages containsObject:message(0xb0,42,0)] && [messages containsObject:message(0xb0,40,0)]);

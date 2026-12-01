@@ -78,6 +78,9 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         case 47: return [frame[@"page"] integerValue]+1 < [frame[@"pages"] integerValue] ? 127 : 0;
         case 62: return !draft && page > 0 ? 127 : 0;
         case 63: return !draft && (page+1)*6 < options.count ? 127 : 0;
+        case ChatViewCC:
+            if (!frame[@"activeChatsOnly"]) return 0;
+            return [frame[@"activeChatsOnly"] boolValue] ? 126 : 123;
         case 102: return [frame[@"attentionOnly"] boolValue] ? 126 : 123;
         case 27: return [frame[@"canNext"] boolValue] ? 122 : 0;
         case 109:
@@ -130,6 +133,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
             case 26: out[@"type"] = @"focus"; break;
             case 108: out[@"type"] = @"closeTab"; break;
             case 103: out[@"type"] = @"docs"; break;
+            case ChatViewCC: out[@"type"] = @"toggleChatView"; break;
             case 102: out[@"type"] = @"attention"; break;
             case 27: out[@"type"] = @"next"; break;
             case 44: case 45: out[@"type"] = @"bank"; out[@"delta"] = @(key==44 ? -1 : 1); break;

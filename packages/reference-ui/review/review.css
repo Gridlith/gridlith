@@ -348,3 +348,8 @@ main {
   align-items: center;
   margin-bottom: 0.35rem;
 }
+
+.chat-view-status {
+  align-self: center;
+  color: #c2cbd5;
+}
