@@ -22,6 +22,11 @@ done
 test -s "$resources/licenses/Node-LICENSE"
 test -s "$resources/licenses/LICENSE"
 test -s "$resources/licenses/NOTICE"
+queue_source="$(dirname "$0")/../../scripts/review-queue"
+for script in sync.py install_macos.py; do
+  cmp "$queue_source/$script" "$resources/review-queue/$script"
+done
+GRIDLITH_TEST_QUEUE_TOOLS="$resources/review-queue" python3 -B "$queue_source/test_install_macos.py"
 # Paperclip actor IDs are opaque. Exercise the same profile parser as the launcher.
 cat > "$scratch/sample.json" <<'JSON'
 {"origin":"http://127.0.0.1:3100","companyId":"example-company","projectId":"example-project","issueId":"example-issue","userId":"exampleOperator123","interactionId":"question-1","companyPrefix":"EX"}

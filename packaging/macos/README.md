@@ -12,6 +12,16 @@ To switch back, clear the checkbox and choose **Open Paperclip project**. Gridli
 
 To remove the app, quit Gridlith and move it from Applications to Trash. For a complete reset, remove its Gridlith project settings from the user's Application Support folder, any private key files in `~/.gridlith-viewer-keys/`, and the matching `dev.gridlith.operator.paperclip` items in Keychain Access. Revoke an unused viewer key at its source.
 
+## Upgrade an existing PR queue importer
+
+On the Mac and user account running the PR queue poll, run this after installing the new package. If Gridlith is installed under your home directory, use `"$HOME/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py"` as the script path.
+
+```sh
+python3 "/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py" --upgrade
+```
+
+The command locates the standard per-user queue launch agent and replaces its sync program. Its interpreter, schedule, profile and database stay in place. The next scheduled poll uses the new closure rules. Opening Gridlith on a MacBook does not upgrade an importer on a Mac mini. For a separate or headless poll host, copy the bundled `review-queue` directory there and run `python3 /path/to/review-queue/install_macos.py --upgrade` as the user who installed the queue. See the [importer instructions](../../scripts/review-queue/README.md) for initial setup and status checks.
+
 ## Build and verify the local installer
 
 Run this from a complete checkout with the review server, provider adapter and device helper. The Apple Command Line Tools and an Apple Silicon Mac are required to build. The installed application includes its own Node runtime and compiled helper.

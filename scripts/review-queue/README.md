@@ -23,7 +23,7 @@ python3 scripts/review-queue/sync.py "$PROFILE"
 python3 scripts/review-queue/install_macos.py "$PROFILE"
 ```
 
-The installer copies the sync program beside the profile. Run it again to upgrade the installed copy. The profile, queue database and status file stay in the private directory. The launch agent inherits the signed-in user's GitHub CLI configuration and stores no tokens in its property list. It runs while that user is logged in and the Mac is awake. Start the local board after restarting the Mac.
+The installer copies the sync program beside the profile. To upgrade an existing standard installation, run `python3 scripts/review-queue/install_macos.py --upgrade` on the poll host as the user who installed it. This reads the installed launch agent to find the program beside the current profile and atomically replaces that program. The job keeps its configured Python interpreter and schedule. Check the next poll in `sync-status.json`. The same upgrade command is [included in the Mac package](../../packaging/macos/README.md#upgrade-an-existing-pr-queue-importer). The profile, queue database and status file stay in the private directory. The launch agent inherits the signed-in user's GitHub CLI configuration and stores no tokens in its property list. It runs while that user is logged in and the Mac is awake. Start the local board after restarting the Mac.
 
 Read `sync-status.json` alongside the profile for the latest poll time, success and counts. Run the first command manually for a sanitized diagnostic after a failed poll. An overlapping invocation exits without modifying the queue. To stop the scheduled job, unload it and remove its property list from the LaunchAgents directory.
 

@@ -36,6 +36,8 @@ tar -xf "$archive" -C "$scratch" "$release/bin/node" "$release/LICENSE"
 cp "$scratch/$release/bin/node" "$bin/node"
 cp "$scratch/$release/LICENSE" "$resources/licenses/Node-LICENSE"
 cp "$repo/LICENSE" "$repo/NOTICE" "$resources/licenses/"
+mkdir -p "$resources/review-queue"
+cp "$repo/scripts/review-queue/"{sync,install_macos}.py "$resources/review-queue/"
 
 # Ship only runtime files from the reviewed project. Preserve relative imports.
 mkdir -p "$runtime/packages/reference-ui/review" "$runtime/packages/paperclip"
