@@ -110,6 +110,18 @@ int main(void) {
         shortFrame[@"pending"]=NSNull.null;
         assert([withStaleAnswer isEqual:renderFrame(shortFrame,&maxAgain)]);
 
+        NSMutableDictionary *message=[draft mutableCopy];
+        message[@"mode"]=@"agent"; message[@"status"]=@"editing"; message[@"destination"]=@"Operator in example";
+        message[@"canConfirm"]=@YES; message[@"nonce"]=@"agent-wording";
+        shortFrame[@"draft"]=message;
+        assert(buttonColor(shortFrame,20)==126 && buttonColor(shortFrame,21)==123);
+        assert([actionFor(shortFrame,0,0xb0,21,127)[@"mode"] isEqual:@"comment"]);
+        assert(!actionFor(shortFrame,0,0xb0,22,127));
+        NSDictionary *send=actionFor(shortFrame,0,0xb0,109,127);
+        assert([send[@"type"] isEqual:@"draftConfirm"] && [send[@"nonce"] isEqual:@"agent-wording"] &&
+               [send[@"frameKey"] isEqual:@"v1"]);
+        message[@"mode"]=@"comment"; message[@"canConfirm"]=@NO;
+        assert(buttonColor(shortFrame,21)==126 && !actionFor(shortFrame,0,0xb0,109,127));
         NSData *preview=renderFrame(shortFrame,&maxAgain);
         assert(maxAgain>=2 && ![preview isEqual:withoutAnswer]);
         shortFrame[@"scroll"]=@(maxAgain);

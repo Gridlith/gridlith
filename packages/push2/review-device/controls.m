@@ -48,6 +48,11 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     NSArray *options = item[@"options"];
     NSUInteger page = [frame[@"optionPage"] unsignedIntegerValue];
     NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
+    NSDictionary *draft = selectedDraft(frame);
+    if (draft && cc >= 20 && cc <= 25) {
+        if (cc > 21 || ![draft[@"status"] isEqual:@"editing"]) return 0;
+        return [draft[@"mode"] isEqual:(cc == 20 ? @"agent" : @"comment")] ? 126 : 123;
+    }
     if (cc >= 20 && cc <= 25) {
         NSUInteger index = page*6 + cc-20;
         if (index >= options.count) return 0;
@@ -67,11 +72,13 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         case 45: return [frame[@"bank"] integerValue]+1 < [frame[@"banks"] integerValue] ? 127 : 0;
         case 46: return [frame[@"page"] integerValue] > 0 ? 127 : 0;
         case 47: return [frame[@"page"] integerValue]+1 < [frame[@"pages"] integerValue] ? 127 : 0;
-        case 62: return page > 0 ? 127 : 0;
-        case 63: return (page+1)*6 < options.count ? 127 : 0;
+        case 62: return !draft && page > 0 ? 127 : 0;
+        case 63: return !draft && (page+1)*6 < options.count ? 127 : 0;
         case 102: return [frame[@"attentionOnly"] boolValue] ? 126 : 123;
         case 27: return [frame[@"canNext"] boolValue] ? 122 : 0;
-        case 109: return !selectedDraft(frame) && stringField(pending[@"nonce"]).length ? 126 : 0;
+        case 109:
+            if (draft) return [draft[@"canConfirm"] isEqual:@YES] && stringField(draft[@"destination"]).length && stringField(draft[@"nonce"]).length ? 126 : 0;
+            return stringField(pending[@"nonce"]).length ? 126 : 0;
         default: return 0;
     }
 }
@@ -100,13 +107,17 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         if (after == before) return nil;
         out[@"type"] = @"scroll"; out[@"delta"] = @(after-before);
     } else if (value != 127 || !buttonColor(frame,key)) return nil;
-    else if (key >= 20 && key <= 25) {
+    else if (selectedDraft(frame) && (key == 20 || key == 21)) {
+        out[@"type"] = @"draftMode"; out[@"mode"] = key == 20 ? @"agent" : @"comment";
+    } else if (key >= 20 && key <= 25) {
         NSUInteger index = key-20, page = [frame[@"optionPage"] unsignedIntegerValue];
         if (page * 6 + index >= [selectedItem(frame)[@"options"] count]) return nil;
         out[@"type"] = @"option"; out[@"index"] = @(index);
     } else if (key>=36 && key<=43) {
         out[@"type"]=@"project"; out[@"row"]=@(43-key);
     } else if (key == 109) {
+        NSDictionary *draft = selectedDraft(frame);
+        if (draft) return @{@"type":@"draftConfirm", @"nonce":draft[@"nonce"], @"frameKey":frameKey};
         id pending = frame[@"pending"];
         if (![pending isKindOfClass:NSDictionary.class] || !stringField(pending[@"nonce"]).length) return nil;
         out[@"type"] = @"confirm"; out[@"nonce"] = pending[@"nonce"];

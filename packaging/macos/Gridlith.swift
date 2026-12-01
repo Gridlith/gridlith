@@ -569,7 +569,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         if let record = object["record"] as? [String: Any], let id = record["id"] as? String,
            let key = record["key"] as? String, !id.isEmpty, !key.isEmpty, key.utf8.count <= 512,
            let raw = record["url"] as? String, let review = GitHubReview(raw), let pressed = record["pressed"] as? Bool {
-            replyComposer.record(id: id, review: review, url: raw, key: key, pressed: pressed, cancelled: record["cancelled"] as? Bool == true)
+            replyComposer.record(id: id, review: review, url: raw, key: key, pressed: pressed, cancelled: record["cancelled"] as? Bool == true, clearDraft: record["clearDraft"] as? Bool == true)
         }
         if let message = object["deviceStatus"] as? String {
             updateDevice(state: object["deviceState"] as? String, message: message)

@@ -180,18 +180,44 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         NSApp.isActive && window.isKeyWindow && window.firstResponder === field
     }
     var sendModifier: (Bool) -> Void = ReplyComposer.pushToTalk
+    var discardRecording: () -> Void = {
+        // Flow listens globally for Escape while its shortcut is held.
+        for pressed in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: pressed)?.post(tap: .cghidEventTap)
+        }
+    }
 
 
     override init() {
         super.init()
         window.isReleasedWhenClosed = false; window.delegate = self
-        let scroller = NSScrollView(frame: window.contentView!.bounds)
-        scroller.autoresizingMask = [.width, .height]; scroller.hasVerticalScroller = true
+        let container = NSView()
+        let scroller = NSScrollView()
+        scroller.hasVerticalScroller = true
+        let guide = NSTextField(wrappingLabelWithString: "On Push or in Session matrix, choose Ask agent or Post comment. Check the destination and wording, then press Confirm.")
+        guide.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        guide.textColor = .secondaryLabelColor
+        for view in [scroller, guide] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(view)
+        }
+        window.contentView = container
+        window.minSize = NSSize(width: 355, height: 170)
+        NSLayoutConstraint.activate([
+            scroller.topAnchor.constraint(equalTo: container.topAnchor),
+            scroller.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroller.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroller.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -8),
+            guide.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            guide.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            guide.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
+        ])
+        container.layoutSubtreeIfNeeded()
         field.isRichText = false; field.allowsUndo = true
         field.font = .systemFont(ofSize: 16); field.textContainerInset = NSSize(width: 14, height: 12)
         field.isVerticallyResizable = true; field.autoresizingMask = [.width]
         field.textContainer?.widthTracksTextView = true; field.frame = scroller.contentView.bounds
-        field.delegate = self; scroller.documentView = field; window.contentView = scroller; window.center()
+        field.delegate = self; scroller.documentView = field; window.center()
     }
 
     static func pushToTalk(_ pressed: Bool) {
@@ -212,12 +238,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
     private var focused: Bool { editorFocused(window, field) }
     func stop() {
-        if (held || locked) && focused {
-            // Ask Flow to discard an interrupted recording before it can paste into another window.
-            for pressed in [true, false] {
-                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: pressed)?.post(tap: .cghidEventTap)
-            }
-        }
+        if held || locked { discardRecording() }
         startTimer?.invalidate(); startTimer = nil
         if held || locked { sendModifier(false) }
         held = false; locked = false; down = false; ignoreRelease = false; lastTap = nil
@@ -236,14 +257,15 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
             report("Reply draft exceeds 12 KiB. Shorten it to preview on Push.")
             return
         }
-        window.title = "Reply draft · " + (review?.url.path ?? "")
+        window.title = "Message draft · " + (review?.url.path ?? "")
         drafts[id + " " + url] = value
         changed(id, url, key, value)
     }
-    func record(id: String, review: GitHubReview, url: String, key: String, pressed: Bool, cancelled: Bool) {
+    func record(id: String, review: GitHubReview, url: String, key: String, pressed: Bool, cancelled: Bool, clearDraft: Bool = false) {
         if cancelled {
             if activeID == id && self.review == review && wireURL == url && activeKey == key {
                 stop(); activeKey = nil; window.orderOut(nil)
+                if clearDraft { drafts.removeValue(forKey: id + " " + url); field.string = "" }
             }
             return
         }
@@ -264,7 +286,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
             field.string = drafts[id + " " + url] ?? ""
             if !field.string.isEmpty { changed(id, url, key, field.string) }
         }
-        window.title = "Reply draft · " + review.url.path
+        window.title = "Message draft · " + review.url.path
         present(window, field)
         if let error = canDictate() { report(error); return }
         report("Reply draft open. Hold Record to dictate or double-tap to lock.")

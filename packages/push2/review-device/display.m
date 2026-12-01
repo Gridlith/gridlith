@@ -62,7 +62,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSDictionary *item = selectedItem(frame);
     NSDictionary *draft=selectedDraft(frame);
     NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", buttonColor(frame,109) ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *position = [NSString stringWithFormat:@"%@  ·  Tasks %ld/%ld  ·  Projects %ld/%ld",
@@ -71,12 +71,18 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)MAX(1,[frame[@"pages"] integerValue])];
     lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
     bar(ctx,19,1,.13,.29,.34);
-    NSString *title = draft ? @"Draft comment" : stringField(item[@"title"]);
+    NSString *title = draft ? ([draft[@"mode"] isEqual:@"comment"] ? @"Post comment" : @"Ask agent") : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
     NSMutableAttributedString *text = [textStyle(title,17,YES,1) mutableCopy];
-    NSString *body = draft ? [NSString stringWithFormat:@"%@\n%@",stringField(draft[@"url"]),stringField(draft[@"text"])]
-                           : stringField(item[@"text"]);
+    NSString *body = stringField(item[@"text"]);
+    if (draft) {
+        NSString *destination = stringField(draft[@"destination"]);
+        NSString *url = stringField(draft[@"url"]);
+        NSString *target = destination.length ? destination : ([draft[@"mode"] isEqual:@"agent"] ? @"An assigned Paperclip agent is required." : @"Destination unavailable");
+        if (![target isEqual:url]) target = [NSString stringWithFormat:@"%@\n%@",target,url];
+        body = [NSString stringWithFormat:@"%@\n%@",target,stringField(draft[@"text"])];
+    }
     NSString *notice = stringField(frame[@"notice"]);
     if ([notice isEqualToString:@"Choose a pad to inspect its task."] && item) notice = @"";
     if (!body.length && !item && !notice.length) body = @"Choose a lit pad to inspect its task.";
@@ -91,6 +97,9 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
                               stringField(receipt[@"title"]),stringField(receipt[@"label"])];
         [text appendAttributedString:textStyle(recorded,17,NO,.94)];
     }
+    NSString *delivery = stringField(item[@"deliveryStatus"]);
+    if (delivery.length && ![notice isEqual:delivery])
+        [text insertAttributedString:textStyle([delivery stringByAppendingString:@"\n"],17,YES,1) atIndex:0];
     if (notice.length) [text appendAttributedString:textStyle([@"\n" stringByAppendingString:notice],17,NO,.94)];
     NSString *feedback = stringField(frame[@"handsfreeStatus"]);
     if (feedback.length)
@@ -113,6 +122,15 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         NSString *label = @"";
         if (slot == 6) label = [item[@"canFocus"] boolValue] ? @"Focus" : @"";
         else if (slot == 7) label = [frame[@"canNext"] boolValue] ? @"Next request" : @"";
+        else if (draft) {
+            if (slot < 2) {
+                label = slot == 0 ? @"Ask agent" : @"Post comment";
+                if ([draft[@"mode"] isEqual:(slot == 0 ? @"agent" : @"comment")]) {
+                    CGContextSetRGBFillColor(ctx,.12,.43,.48,1);
+                    CGContextFillRect(ctx,CGRectMake(slot*120,0,119,26));
+                }
+            }
+        }
         else if (base+slot < options.count) {
             NSDictionary *option = options[base+slot];
             label = stringField(option[@"label"]);

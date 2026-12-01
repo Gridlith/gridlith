@@ -299,3 +299,21 @@ main {
     background: #7133a7;
   }
 }
+
+#composer {
+  margin-top: 0.75rem;
+}
+#draft-text {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 0.65rem;
+  margin-top: 0.25rem;
+  resize: vertical;
+}
+.message-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
