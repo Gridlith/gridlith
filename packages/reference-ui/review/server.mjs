@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
+import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
 import { createDemo } from './demo.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
@@ -16,6 +17,7 @@ const config = process.env.GRIDLITH_REVIEW_CONFIG
 const source = config
   ? (await import('../../paperclip/review.mjs')).createReviewSource({
       ...config,
+      writer: await loadDraftWriter(config),
       token: () => process.env.PAPERCLIP_READ_TOKEN,
     })
   : createDemo();
@@ -28,20 +30,27 @@ let device,
   ticketExpiry,
   credentials = new Map();
 const clients = new Set();
+const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
+const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
+  ...(config?.scope === 'project' ? { dispatchDraft: createDraftDispatcher(source, config) } : {}),
+  macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
   changed: broadcast,
   openLink: async (item, kind) => {
-    const raw = kind === 'docs' ? item.docsUrl : item.sourceUrl;
+    const raw = kind === 'docs' ? item.docsUrl : item.primaryUrl || item.sourceUrl;
     if (!raw || !config) return;
     const url = new URL(raw);
     if (url.username || url.password) return;
     if (
       kind === 'docs'
         ? url.protocol !== 'https:' || url.href !== new URL(config.docsUrl).href
-        : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
+        : item.primaryUrl
+          ? url.origin !== 'https://github.com'
+          : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
     )
       return;
+    if (nativeControls && kind === 'focus') return sendMac({ focusUrl: url.href });
     await new Promise((resolve, reject) =>
       execFile('/usr/bin/open', [url.href], { env: { PATH: '/usr/bin:/bin' } }, (error) =>
         error ? reject(error) : resolve(),
@@ -49,8 +58,33 @@ const session = createSession(source, {
     );
   },
 });
-function broadcast() {
+let controlStatus, statusTimer;
+function currentFrame() {
   const frame = session.frame();
+  if (controlStatus?.id === frame.selectedId && controlStatus) frame.handsfreeStatus = controlStatus.message;
+  return frame;
+}
+if (nativeControls) {
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    if (line.length > 98304) return;
+    try {
+      const input = JSON.parse(line);
+      const message = input.handsfreeStatus?.message;
+      if (typeof message === 'string' && message.length > 0 && message.length <= 512) {
+        clearTimeout(statusTimer);
+        controlStatus = { id: session.frame().selectedId, message };
+        broadcast();
+        statusTimer = setTimeout(() => {
+          controlStatus = undefined;
+          broadcast();
+        }, 10000);
+        statusTimer.unref();
+      } else if (input.draft) session.updateDraft(input.draft);
+    } catch {}
+  });
+}
+function broadcast() {
+  const frame = currentFrame();
   const data = JSON.stringify(frame);
   for (const client of clients) {
     if (client.writableLength > 262144) client.destroy();
@@ -78,6 +112,7 @@ function deviceStatus(status, reason) {
   const message =
     deviceHints.get(reason) ||
     (status === 'error' ? 'Connection failed. Retry the Push connection.' : status);
+  if (status !== 'connected') session.cancelRecording();
   if (lastDeviceStatus === status && lastDeviceMessage === message) return;
   lastDeviceStatus = status;
   lastDeviceMessage = message;
@@ -98,10 +133,11 @@ function startDevice() {
           deviceStatus(event.status, event.reason);
         return;
       }
-      void session.act(event).catch(() => {});
+      void session.act(event, true).catch(() => {});
     } catch {}
   });
   child.on('close', () => {
+    session.cancelRecording();
     device = null;
     if (!released && !closing) restart = setTimeout(startDevice, 1500);
   });
@@ -131,13 +167,17 @@ const files = new Map([
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);
-async function body(req) {
-  let raw = '';
+async function body(req, allowDraft = false) {
+  const chunks = [];
+  let size = 0;
   for await (const part of req) {
-    raw += part;
-    if (raw.length > 4096) throw Error('Invalid request');
+    size += part.length;
+    if (size > (allowDraft ? 98304 : 4096)) throw Error('Invalid request');
+    chunks.push(part);
   }
-  return JSON.parse(raw);
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  if (size > 4096 && value?.type !== 'draftEdit') throw Error('Invalid request');
+  return value;
 }
 const cookieName = `gr_${secret().slice(0, 16)}`;
 const server = createServer(async (req, res) => {
@@ -183,7 +223,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       clients.add(res);
-      res.write(`data: ${JSON.stringify(session.frame())}\n\n`);
+      res.write(`data: ${JSON.stringify(currentFrame())}\n\n`);
       const expiry = setTimeout(() => res.end(), credentials.get(key) - Date.now());
       res.on('close', () => {
         clearTimeout(expiry);
@@ -192,7 +232,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && req.url === '/act') {
-      await session.act(await body(req));
+      await session.act(await body(req, true));
       return fail(204);
     }
     return fail(404);
@@ -218,7 +258,9 @@ process.on('SIGUSR1', pair);
 function stop() {
   if (closing) return;
   closing = true;
+  session.cancelRecording();
   clearInterval(refresh);
+  clearTimeout(statusTimer);
   clearTimeout(restart);
   device?.stdin.end();
   for (const client of clients) client.end();

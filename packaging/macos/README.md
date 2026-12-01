@@ -12,6 +12,16 @@ To switch back, clear the checkbox and choose **Open Paperclip project**. Gridli
 
 To remove the app, quit Gridlith and move it from Applications to Trash. For a complete reset, remove its Gridlith project settings from the user's Application Support folder, any private key files in `~/.gridlith-viewer-keys/`, and the matching `dev.gridlith.operator.paperclip` items in Keychain Access. Revoke an unused viewer key at its source.
 
+## Upgrade an existing PR queue importer
+
+On the Mac and user account running the PR queue poll, run this after installing the new package. If Gridlith is installed under your home directory, use `"$HOME/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py"` as the script path.
+
+```sh
+python3 "/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py" --upgrade
+```
+
+The command locates the standard per-user queue launch agent and replaces its sync program. Its interpreter, schedule, profile and database stay in place. The next scheduled poll uses the new closure rules. Opening Gridlith on a MacBook does not upgrade an importer on a Mac mini. For a separate or headless poll host, copy the bundled `review-queue` directory there and run `python3 /path/to/review-queue/install_macos.py --upgrade` as the user who installed the queue. See the [importer instructions](../../scripts/review-queue/README.md) for initial setup and status checks.
+
 ## Build and verify the local installer
 
 Run this from a complete checkout with the review server, provider adapter and device helper. The Apple Command Line Tools and an Apple Silicon Mac are required to build. The installed application includes its own Node runtime and compiled helper.
@@ -26,3 +36,11 @@ Use a fresh output filename for each build. The builder reuses the pinned Node 2
 Verification tests local credential storage with an isolated home and synthetic keys, then expands the package into a disposable location, checks the application signature, bundled binaries and licenses, launches the packaged demo without device or credentials, requests a fresh local browser link and checks graceful shutdown. Physical USB ownership and Live handoff are operator checks.
 
 An operator can preload a designated local project using the installed application's executable with `--provision-local-profile /path/to/profile.json`. This accepts an owner-only regular file (0600), a literal loopback origin, the project settings, and a `token` string. It writes the credential to Keychain and selects the project for the next launch. This command opens no device and submits no answer. Keep that input outside version control, installers and synced folders.
+
+## Focus, scrolling and reply drafts
+
+Focus opens the selected GitHub issue or pull request in Google Chrome. It reuses a matching tab in Chrome’s front regular window, including a Files or Commits view on the same PR. When Chrome is frontmost and Accessibility exposes a unique checked profile in Chrome’s Profiles menu, Focus also reuses a matching tab in another regular window of that profile. An ambiguous profile, unavailable menu or missing permission keeps Focus in the front regular window. Incognito windows are excluded. Allow Gridlith to control Chrome under **System Settings → Privacy & Security → Automation**. Turn the master encoder clockwise to scroll down. Scrolling stops when the foreground browser, tab or resource changes.
+
+Record opens a plain-text draft on this Mac. With Wispr Flow running, hold Record to dictate and release to stop. Double-tap Record to keep dictating and tap once to finish. Short taps within 400 ms form a double-tap. Wispr pastes into the focused draft, and Gridlith previews up to 12 KiB of UTF-8 text on the controller. Moving to another item cancels capture. A draft stays in memory for the current session. On the Push, use the first two lower display buttons for **Ask agent** (default) or **Post comment**. Read the displayed destination and wording, use the rightmost display encoder to scroll, then press **Confirm** at the upper right. In the Session matrix, enter text, choose **Preview**, review the same destination and wording, and confirm. Ask agent creates a child instruction in Paperclip. A posted comment appears in the GitHub PR conversation. The pad stays until the queue importer observes GitHub closure. See [operator delivery setup](../../packages/paperclip/review.md#operator-delivery-from-the-pr-queue) for account and agent configuration.
+
+The native window displays **Mac input** and **Wispr** status. Click **Accessibility settings…** to allow the current Gridlith app in **System Settings → Privacy & Security → Accessibility** for dictation and scrolling. The controller reports a missing permission or obscured review, and confirms Record hold, lock and release. In **Wispr Flow → Settings → General → Shortcuts**, set **Push to talk** to **Fn**. For **Control + Option**, run `defaults write dev.gridlith.operator wisprControlOption -bool true` and match the binding in Flow. The Flow account and microphone permissions must be ready. A keyboard and ordinary paste also work in the reply draft.

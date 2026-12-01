@@ -47,6 +47,25 @@ async function readJSON(response) {
 
 const openIssueStatuses = new Set(['backlog', 'todo', 'in_progress', 'in_review', 'blocked']);
 
+// The importer records one canonical PR URL and a scope marker as the entire description.
+function importedPullRequest(description) {
+  if (typeof description !== 'string' || description.length > 2048) return null;
+  const lines = description.split(/\r?\n/);
+  if (lines.at(-1) === 'gridlith-track-until-closed') lines.pop();
+  if (lines.length !== 3 || lines[1] !== '' || !/^gridlith-review-[0-9a-f]{64}$/.test(lines[2])) return null;
+  const url = lines[0];
+  if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(url)) return null;
+  return new URL(url).href === url ? url : null;
+}
+
+function tracksOpenPR(task) {
+  return (
+    typeof task.description === 'string' &&
+    task.description.endsWith('\ngridlith-track-until-closed') &&
+    !!importedPullRequest(task.description)
+  );
+}
+
 function questionPriority(task) {
   const blockingOpenWork =
     Array.isArray(task.blocks) &&
@@ -85,16 +104,20 @@ export function createReviewSource(config) {
     'Invalid documentation link.',
   );
   const transport = config.fetch ?? fetch;
-  async function authorized(allowViewer = false) {
+  async function authorized(allowViewer = false, writer = false) {
     // Pin the credential to this operation even if a credential callback rotates it.
-    const token = typeof config.token === 'function' ? config.token() : config.token;
+    const credential = writer ? config.writer?.token : config.token;
+    const token = typeof credential === 'function' ? credential() : credential;
     requireValue(
       typeof token === 'string' && token.length > 0 && token.length <= 8192 && !/\s/.test(token),
       'Paperclip credential unavailable.',
     );
     const request = async (path, body, withHeaders = false) => {
       const headers = { Accept: 'application/json', Authorization: `Bearer ${token}` };
-      if (body) headers['Content-Type'] = 'application/json';
+      if (body) {
+        headers['Content-Type'] = 'application/json';
+        headers.Origin = origin;
+      }
       const response = await transport(origin + path, {
         method: body ? 'POST' : 'GET',
         headers,
@@ -106,7 +129,9 @@ export function createReviewSource(config) {
       });
       if (body && [400, 401, 403, 404, 422].includes(response.status)) {
         await response.body?.cancel().catch(() => {});
-        throw Object.assign(new Error('Paperclip declined the answer.'), { code: 'ANSWER_REJECTED' });
+        throw Object.assign(new Error('Paperclip declined the request.'), {
+          code: writer ? 'DRAFT_NOT_SENT' : 'ANSWER_REJECTED',
+        });
       }
       const data = await readJSON(response);
       return withHeaders ? { data, headers: response.headers } : data;
@@ -116,7 +141,7 @@ export function createReviewSource(config) {
     const canAnswer = ['owner', 'admin', 'operator'].includes(membership?.membershipRole);
     requireValue(
       me.source === 'board_key' &&
-        me.userId === user &&
+        me.userId === (writer ? config.writer.userId : user) &&
         me.companyIds?.includes(company) &&
         (canAnswer || (allowViewer && membership?.membershipRole === 'viewer')),
       'Current Paperclip operator cannot use this company scope.',
@@ -145,7 +170,9 @@ export function createReviewSource(config) {
       (typeof task.identifier === 'string'
         ? task.identifier.match(/^([a-z0-9][a-z0-9_-]{0,127})-\d+$/i)?.[1]
         : undefined);
+    const primaryUrl = importedPullRequest(task.description);
     return {
+      ...(primaryUrl ? { primaryUrl } : {}),
       ...(issuePrefix ? { sourceUrl: `${origin}/${issuePrefix}/issues/${task.id}` } : {}),
       ...(docs ? { docsUrl: docs.href } : {}),
     };
@@ -275,14 +302,13 @@ export function createReviewSource(config) {
     const ids = new Set();
     const query = new URLSearchParams({
       projectId: project,
-      view: 'index',
       sortField: 'id',
       sortDir: 'asc',
-      limit: '50',
+      limit: '10',
     });
     for (;;) {
       const { data, headers } = await request(`/api/companies/${company}/issues?${query}`, null, true);
-      requireValue(Array.isArray(data) && data.length <= 50, 'Invalid Paperclip project page.');
+      requireValue(Array.isArray(data) && data.length <= 10, 'Invalid Paperclip project page.');
       for (const row of data) {
         const id = pathId(row?.id);
         requireValue(
@@ -310,6 +336,21 @@ export function createReviewSource(config) {
     }
     return summaries;
   }
+  async function agentRoute(task, request) {
+    const id = task.assigneeAgentId ?? config.writer?.agentId;
+    if (!id || !request) return null;
+    const agent = await request(`/api/agents/${pathId(id)}`);
+    requireValue(
+      agent.id === id &&
+        agent.companyId === company &&
+        label(agent.name, 256) &&
+        !/\p{Cc}/u.test(agent.name) &&
+        ['idle', 'active', 'running'].includes(agent.status),
+      'Paperclip agent is unavailable.',
+    );
+    const issue = /^[A-Za-z0-9_-]+$/.test(task.identifier ?? '') ? task.identifier : task.id;
+    return { id, destination: `${agent.name} (${id}) · Paperclip ${issue}` };
+  }
   async function listSnapshot() {
     const { request, canAnswer } = await authorized(true);
     const descriptor = await request(`/api/projects/${project}`);
@@ -319,15 +360,34 @@ export function createReviewSource(config) {
     );
     const projectInfo = { id: project, name: descriptor.name };
     const summaries = await listProjectIssues(request);
-    const completedIds = summaries.filter((row) => row.status === 'done').map((row) => row.id);
-    const open = summaries.filter((row) => openIssueStatuses.has(row.status));
+    const completedIds = summaries
+      .filter((row) => row.status === 'done' && !tracksOpenPR(row))
+      .map((row) => row.id);
+    const open = summaries.filter((row) => openIssueStatuses.has(row.status) || tracksOpenPR(row));
     const items = [];
+    // Failure to authorize delivery must never hide the operator’s read-only queue.
+    const writer = config.writer && open.length ? await authorized(false, true).catch(() => null) : null;
+    const agents = new Map();
+    const readAgent =
+      writer &&
+      ((path) => {
+        if (!agents.has(path)) agents.set(path, writer.request(path));
+        return agents.get(path);
+      });
     for (let i = 0; i < open.length; i += 4) {
       const group = await Promise.all(
         open.slice(i, i + 4).map(async (row) => {
           const task = await readTask(request, row.id);
-          if (task.status === 'done') return { completed: task.id };
-          if (!openIssueStatuses.has(task.status)) return {};
+          const tracking = tracksOpenPR(task);
+          if (!tracking && task.status === 'done') return { completed: task.id };
+          if (!tracking && !openIssueStatuses.has(task.status)) return {};
+          if (
+            task.parentId &&
+            /^Operator instruction for [a-z0-9-]+\/[a-z0-9_.-]+\/pull\/[1-9]\d*$/i.test(task.title)
+          ) {
+            const parent = summaries.find((row) => row.id === task.parentId);
+            if (parent && !importedPullRequest(task.description)) return {};
+          }
           const interactions = await readInteractions(request, task.id);
           const pending = interactions
             .filter((entry) => entry?.status === 'pending')
@@ -351,14 +411,17 @@ export function createReviewSource(config) {
                 ...links(task),
                 revision: taskRevision,
               };
+          const agent =
+            card.primaryUrl && readAgent ? await agentRoute(task, readAgent).catch(() => null) : null;
           return {
             card: {
+              ...(agent ? { agentDestination: agent.destination } : {}),
               ...card,
               id: task.id,
               taskId: task.id,
               taskRevision,
               needsAttention: !!question || task.assigneeUserId === user,
-              status: task.status,
+              status: tracking && !openIssueStatuses.has(task.status) ? 'in_review' : task.status,
               projectId: project,
               projectName: descriptor.name,
             },
@@ -384,6 +447,56 @@ export function createReviewSource(config) {
         .filter((row) => row.status === 'pending')
         .map((row) => projectRow(task, row))
         .filter(Boolean);
+    },
+    async prepareDraft({ mode, item, text, requestId }) {
+      requireValue(
+        projectMode &&
+          ['agent', 'comment'].includes(mode) &&
+          item.taskId === item.id &&
+          item.projectId === project &&
+          typeof text === 'string' &&
+          text.trim() &&
+          Buffer.byteLength(text) <= 12288,
+        'Invalid draft target.',
+      );
+      const { request } = await authorized(mode === 'comment', mode === 'agent');
+      const parent = await readTask(request, pathId(item.id));
+      const url = importedPullRequest(parent.description);
+      requireValue(
+        url && url === item.primaryUrl && (openIssueStatuses.has(parent.status) || tracksOpenPR(parent)),
+        'The selected PR changed.',
+      );
+      if (mode === 'comment') return { url };
+      const agent = await agentRoute(parent, request);
+      requireValue(agent && agent.destination === item.agentDestination, 'The selected agent changed.');
+      const title = `Operator instruction for ${new URL(url).pathname.slice(1)}`;
+      return {
+        url,
+        async deliver() {
+          const result = await request(`/api/companies/${company}/issues`, {
+            title,
+            description: text,
+            parentId: parent.id,
+            projectId: project,
+            assigneeAgentId: agent.id,
+            status: 'todo',
+            idempotencyKey: `gridlith-instruction-${requestId}`,
+            allowDuplicate: true,
+          });
+          requireValue(
+            typeof result.id === 'string' &&
+              result.id.length > 0 &&
+              result.companyId === company &&
+              result.projectId === project &&
+              result.parentId === parent.id &&
+              result.assigneeAgentId === agent.id &&
+              result.title === title &&
+              result.description === text,
+            'Paperclip delivery could not be verified.',
+          );
+          return { receiptId: result.id };
+        },
+      };
     },
     async readReceipt(intent) {
       const { accepted } = await readIntent(intent);

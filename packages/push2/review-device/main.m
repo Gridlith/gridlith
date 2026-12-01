@@ -21,6 +21,8 @@ static MidiInput parser;
 static MidiOwnership mode;
 static bool heldCC[128];
 static NSDictionary *shown, *wanted;
+static NSString *recordFrameKey;
+static uint64_t recordAt;
 static NSInteger shownMaximum, wantedMaximum;
 static uint64_t shownAt;
 static NSDictionary *deviceStatus;
@@ -30,7 +32,7 @@ static io_connect_t powerRoot;
 static volatile sig_atomic_t stopping;
 static double lastWrite, lastTry;
 static uint16_t padLEDs[64];
-static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,102,103,109};
+static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,RecordCC,102,103,109};
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
@@ -92,6 +94,15 @@ static void report(NSString *status, NSString *reason) {
     }
 }
 
+// Called under guard. Match the release to the exact press even during a display refresh.
+static void endRecord(bool cancelled) {
+    if (!recordFrameKey) return;
+    NSMutableDictionary *edge=[@{@"type":@"record",@"pressed":@NO,@"frameKey":recordFrameKey} mutableCopy];
+    if (cancelled) edge[@"cancelled"]=@YES;
+    recordFrameKey=nil;
+    emit(edge);
+}
+
 static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
     (void)unused;
     @autoreleasepool {
@@ -106,15 +117,29 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                     MidiEvent event = midi_input_byte(&parser,byte,&code);
                     if (event == MIDI_MODE) {
                         mode = midi_observe_mode(mode,code);
-                        if (mode != MIDI_OWN_USER) shown=nil;
+                        if (mode != MIDI_OWN_USER) { endRecord(true); shown=nil; }
                     }
                     if (!complete || mode!=MIDI_OWN_USER) continue;
-                    if (status==0xb0 && key!=ReviewScrollCC) {
+                    bool fresh=shown && (!packet->timeStamp || packet->timeStamp>=shownAt);
+                    if (status==0xb0 && key==RecordCC) {
+                        if (!byte) {
+                            if (recordFrameKey && packet->timeStamp && packet->timeStamp<recordAt) continue;
+                            heldCC[key]=false;
+                            endRecord(false);
+                        }
+                        else if (byte==127 && !heldCC[key]) {
+                            heldCC[key]=true;
+                            NSDictionary *edge=fresh ? actionFor(shown,shownMaximum,status,key,byte) : nil;
+                            if (edge) { recordFrameKey=edge[@"frameKey"]; recordAt=packet->timeStamp; emit(edge); }
+                        }
+                        continue;
+                    }
+                    if (status==0xb0 && key!=ReviewScrollCC && key!=MasterScrollCC) {
                         if (!byte) { heldCC[key]=false; continue; }
                         if (heldCC[key]) continue;
                         heldCC[key]=true;
                     }
-                    if (shown && (!packet->timeStamp || packet->timeStamp>=shownAt)) emit(actionFor(shown,shownMaximum,status,key,byte));
+                    if (fresh) emit(actionFor(shown,shownMaximum,status,key,byte));
                 }
             }
         }
@@ -246,7 +271,7 @@ static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
 }
 
 static void detach(bool returnLive) {
-    @synchronized(guard) { shown=nil; stopPulse(); }
+    @synchronized(guard) { endRecord(true); shown=nil; stopPulse(); }
     usb_close();
     if (returnLive && ownership()==MIDI_OWN_USER && samePorts()) {
         updateLEDs(nil,userWrite);
@@ -361,11 +386,15 @@ static bool validFrame(id frame) {
     for (id item in frame[@"items"]) {
         if (![item isKindOfClass:NSDictionary.class] || !stringField(item[@"id"]).length
             || ![item[@"options"] isKindOfClass:NSArray.class]) return false;
-        for (id flag in @[item[@"canFocus"] ?: @NO,item[@"canDocs"] ?: @NO])
+        for (id flag in @[item[@"canFocus"] ?: @NO,item[@"canDocs"] ?: @NO,item[@"canRecord"] ?: @NO])
             if (![flag isKindOfClass:NSNumber.class]) return false;
         for (id option in item[@"options"])
             if (![option isKindOfClass:NSDictionary.class] || !stringField(option[@"label"]).length) return false;
     }
+    id draft=frame[@"draft"];
+    if (draft && draft!=NSNull.null &&
+        (![draft isKindOfClass:NSDictionary.class] || !stringField(draft[@"id"]).length ||
+         !stringField(draft[@"url"]).length || ![draft[@"text"] isKindOfClass:NSString.class])) return false;
     id rows=frame[@"rows"];
     if (rows && (![rows isKindOfClass:NSArray.class] || [rows count]>8)) return false;
     for (id row in rows)

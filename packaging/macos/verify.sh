@@ -12,6 +12,9 @@ pkgutil --expand-full "$1" "$scratch/expanded"
 app="$scratch/expanded/Payload/Gridlith.app"
 resources="$app/Contents/Resources"
 codesign --verify --deep --strict "$app"
+icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
+iconutil -c iconset "$resources/$icon" -o "$scratch/verified.iconset"
+test -s "$scratch/verified.iconset/icon_16x16@2x.png"
 for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/bin/gridlith-push2-device"; do
   [[ $(lipo -archs "$binary") == arm64 ]]
 done
@@ -19,6 +22,11 @@ done
 test -s "$resources/licenses/Node-LICENSE"
 test -s "$resources/licenses/LICENSE"
 test -s "$resources/licenses/NOTICE"
+queue_source="$(dirname "$0")/../../scripts/review-queue"
+for script in sync.py install_macos.py; do
+  cmp "$queue_source/$script" "$resources/review-queue/$script"
+done
+GRIDLITH_TEST_QUEUE_TOOLS="$resources/review-queue" python3 -B "$queue_source/test_install_macos.py"
 # Paperclip actor IDs are opaque. Exercise the same profile parser as the launcher.
 cat > "$scratch/sample.json" <<'JSON'
 {"origin":"http://127.0.0.1:3100","companyId":"example-company","projectId":"example-project","issueId":"example-issue","userId":"exampleOperator123","interactionId":"question-1","companyPrefix":"EX"}

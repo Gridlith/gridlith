@@ -12,23 +12,74 @@ function button(label, action, disabled = false, pressed) {
   el.dataset.action = JSON.stringify(action);
   // Each click refers to the frame actually rendered with this control.
   const event = { ...action, frameKey: state.frameKey };
-  el.onclick = async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      const reply = await fetch('/act', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(event),
-      });
-      if (!reply.ok) $('connection').textContent = 'Session unavailable. Reopen the matrix from Gridlith.';
-    } catch {
-      $('connection').textContent = 'Connection lost.';
-    } finally {
-      busy = false;
-    }
-  };
+  el.onclick = () => send(event);
   return el;
+}
+
+async function send(event) {
+  if (busy) return;
+  busy = true;
+  try {
+    const reply = await fetch('/act', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(event),
+    });
+    if (!reply.ok) $('connection').textContent = 'Session unavailable. Reopen the matrix from Gridlith.';
+  } catch {
+    $('connection').textContent = 'Connection lost.';
+  } finally {
+    busy = false;
+  }
+}
+
+// The edit field stays mounted while live frames update. Only Preview promotes its text
+// to a confirmable shared draft; subsequent typing immediately disables browser confirmation.
+let editorTask, previewText;
+function renderComposer(frame, item) {
+  const panel = $('composer'),
+    editor = $('draft-text'),
+    controls = $('draft-actions');
+  panel.hidden = !item?.canDraft;
+  const draft = frame.draft?.id === item?.id ? frame.draft : undefined;
+  const text = draft?.text ?? '';
+  const selected = panel.hidden ? undefined : item.id;
+  if (editor.value !== text && (selected !== editorTask || editor.value === previewText)) editor.value = text;
+  editorTask = selected;
+  previewText = text;
+  controls.replaceChildren();
+  $('draft-confirm').replaceChildren();
+  if (panel.hidden) return;
+  const dirty = editor.value !== text;
+  const editable = !frame.submitting && draft?.status !== 'sending';
+  editor.disabled = !editable;
+  const oversized = new TextEncoder().encode(editor.value).length > 12 * 1024;
+  $('draft-error').textContent = oversized ? 'Shorten the message to 12 KiB before previewing.' : '';
+  const preview = button(
+    'Preview on Push and matrix',
+    { type: 'draftEdit' },
+    !editable || !dirty || !editor.value.trim() || oversized,
+  );
+  preview.onclick = () => send({ type: 'draftEdit', text: editor.value, frameKey: frame.frameKey });
+  controls.append(preview);
+  if (draft) {
+    for (const [mode, label] of [
+      ['agent', 'Ask agent'],
+      ['comment', 'Post comment'],
+    ]) {
+      controls.append(
+        button(label, { type: 'draftMode', mode }, dirty || !draft.canChangeMode, draft.mode === mode),
+      );
+    }
+    $('draft-confirm').append(
+      button(
+        'Confirm',
+        { type: 'draftConfirm', nonce: draft.nonce },
+        dirty || !draft.canConfirm || !draft.nonce || !draft.destination || !editable,
+      ),
+    );
+  }
+  editor.oninput = () => renderComposer(frame, item);
 }
 function render(frame) {
   const key = JSON.stringify(frame);
@@ -37,7 +88,7 @@ function render(frame) {
   state = frame;
   lastRender = key;
   const { cells, items, pending, receipt } = state;
-  $('connection').textContent = state.notice;
+  $('connection').textContent = state.handsfreeStatus || state.notice;
   const controls = $('controls');
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
@@ -113,7 +164,17 @@ function render(frame) {
     body.className = 'question';
     const title = node('h2', item.title.endsWith(':') ? item.title : `${item.title}:`);
     body.append(title, ` ${item.text}`);
-    if (pending) body.append(`\nSelected answer: ${pending.label}`);
+    if (state.draft) {
+      const { mode, destination, text, url } = state.draft;
+      body.replaceChildren(node('h2', mode === 'comment' ? 'Post comment' : 'Ask agent'));
+      body.append(
+        `\n${destination || (mode === 'agent' ? 'An assigned Paperclip agent is required.' : 'Destination unavailable')}`,
+      );
+      if (destination !== url) body.append(`\n${url}`);
+      body.append(`\n${text}`);
+    }
+    if (item.deliveryStatus) detail.append(node('p', item.deliveryStatus));
+    if (pending && !state.draft) body.append(`\nSelected answer: ${pending.label}`);
     detail.append(node('small', item.project), body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
     const nav = node('aside', '');
@@ -124,7 +185,7 @@ function render(frame) {
       button('Open document', { type: 'docs' }, !item.canDocs),
     );
     detail.append(nav);
-    if (item.options.length) {
+    if (item.options.length && !state.draft) {
       const choices = node('aside', '');
       item.options.slice(state.optionPage * 6, state.optionPage * 6 + 6).forEach((option, index) => {
         choices.append(
@@ -146,6 +207,7 @@ function render(frame) {
       );
     }
   } else detail.append(node('p', 'Select a task to read its latest update.'));
+  renderComposer(state, item);
   $('result').textContent = receipt
     ? `Last recorded answer · ${receipt.title} · ${receipt.label}${receipt.acceptedAt ? ` · ${receipt.acceptedAt}` : ''}`
     : '';
@@ -167,6 +229,7 @@ stream.onmessage = (event) => render(JSON.parse(event.data));
 stream.onerror = () => {
   lastRender = undefined;
   $('connection').textContent = 'Disconnected. Reopen Session matrix from the Gridlith app.';
+  $('composer').hidden = true;
   $('controls').replaceChildren();
   $('directions').replaceChildren();
   $('bank-position').textContent = '';

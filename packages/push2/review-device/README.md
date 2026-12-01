@@ -4,20 +4,24 @@ The macOS application launches this native Apple Silicon helper, writes session 
 
 ## Controls
 
-| Control                             | Action                                                                                    |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
-| Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                 |
-| First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.     |
-| Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).               |
-| First two buttons above the display | Filter for attention (first) or open the selected document (second).                      |
-| Last button above the display       | Confirm the displayed answer.                                                             |
-| Scene buttons beside the pads       | Focus the project on that row. Press its button again to return to the project matrix.    |
-| Arrow keys                          | Navigate task columns horizontally and project rows vertically.                           |
+| Control                             | Action                                                                                                    |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result.                 |
+| Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                                 |
+| Master volume encoder               | Scroll the selected GitHub pull request when the native host enables recording controls.                  |
+| Record                              | Send the press and release for an eligible GitHub pull request. A lost connection cancels a held gesture. |
+| First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.                     |
+| Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).                               |
+| First two buttons above the display | Filter for attention (first) or open the selected document (second).                                      |
+| Last button above the display       | Confirm the displayed answer.                                                                             |
+| Scene buttons beside the pads       | Focus the project on that row. Press its button again to return to the project matrix.                    |
+| Arrow keys                          | Navigate task columns horizontally and project rows vertically.                                           |
 
 When the source confirms that an open task has completed, its pad stops accepting selections and flashes purple three times. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
 High-priority requests blink full red. Regular requests blink at half the frequency. Their lit phase alternates the same full red and black on a 7 ms cycle (6 ms lit, 1 ms dark) for a nominal 85.7% red duty cycle. Actual perceived brightness depends on the controller and timing. Viewed requests retain their priority brightness while attention is needed. Immediate User-port messages update only the affected pads, and the helper leaves the shared palette intact. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
+
+After dictating a PR message, use the first two buttons below the display to choose **Ask agent** (default) or **Post comment**. The screen shows the destination, pull request, and exact wording. Scroll the preview with the rightmost display encoder. The upper-right **Confirm** button sends the displayed message when available. The same draft and routing choices appear in Session matrix. Sending a message leaves the PR pad on the board until the source confirms closure.
 
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 

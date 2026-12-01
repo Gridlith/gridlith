@@ -20,6 +20,9 @@ import urllib.parse
 import urllib.request
 
 
+TRACKING = "gridlith-track-until-closed"
+
+
 class SyncError(Exception):
     pass
 
@@ -70,17 +73,12 @@ def snapshot(read):
     raise SyncError("GitHub search exceeded its result limit.")
 
 
-def confirm_departure(read, record, viewer):
-    pr = read(f'repos/{record["repo"]}/pulls/{record["number"]}')
-    require(check_pr(pr)["node"] == record["node"], "PR identity changed; retaining the queue.")
-    if pr.get("state") == "closed":
-        return
-    reviewers, teams = pr.get("requested_reviewers"), pr.get("requested_teams")
-    require(pr.get("state") == "open" and isinstance(reviewers, list) and isinstance(teams, list)
-            and all(isinstance(r.get("login"), str) for r in reviewers),
-            "GitHub did not confirm the departure.")
-    require(not teams and not any(r["login"].casefold() == viewer.casefold() for r in reviewers),
-            "Team review or pending direct request remains ambiguous; retaining the queue.")
+def tracked_open_pr(read, record):
+    detail = read(f'repos/{record["repo"]}/pulls/{record["number"]}')
+    pr = check_pr(detail)
+    require(pr["node"] == record["node"] and detail.get("state") in {"open", "closed"},
+            "GitHub did not confirm the tracked PR identity and state.")
+    return pr if detail["state"] == "open" else None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -161,13 +159,16 @@ def sync(db, board, read=github):
     project = board.call("projects/" + c["projectId"])
     require(project.get("id") == c["projectId"] and project.get("companyId") == c["companyId"], "Local project mismatch.")
     rows = snapshot(read)
+    requested = len(rows)
     existing = {r["node"]: dict(r) for r in db.execute("select * from mapping")}
     observed = {}
     for node, record in existing.items():
         if not record["active"] and node not in rows:
             continue
         if node not in rows:
-            confirm_departure(read, record, viewer["login"])
+            pr = tracked_open_pr(read, record)
+            if pr is not None:
+                rows[node] = pr
         if record["issue"] is None:
             if node in rows:
                 continue  # Replay the same server idempotency key after an uncertain create.
@@ -182,7 +183,7 @@ def sync(db, board, read=github):
     if not stored:
         db.execute("insert into binding values (?)", (scope,))
         db.commit()
-    counts = {"requested": len(rows), "created": 0, "updated": 0, "retired": 0, "unchanged": 0}
+    counts = {"requested": requested, "created": 0, "updated": 0, "retired": 0, "unchanged": 0}
     for node, pr in rows.items():
         marker = mark(scope, node)
         title = (f'Review {pr["repo"]}#{pr["number"]}: ' + pr["title"])[:240]
@@ -194,7 +195,10 @@ def sync(db, board, read=github):
                 change["title"] = title
             if key["url"] != pr["url"]:
                 change["description"] = item["description"].replace(key["url"], pr["url"], 1)
-            if not key["active"]:
+            description = change.get("description", item["description"])
+            if description == f'{pr["url"]}\n\n{marker}':
+                change["description"] = description + "\n" + TRACKING
+            if not key["active"] or item.get("status") in {"done", "cancelled"}:
                 change.update(status="in_review", assigneeUserId=c["userId"])
             if change:
                 item = board.call("issues/" + key["issue"], "PATCH", change)
@@ -207,7 +211,7 @@ def sync(db, board, read=github):
                        (node, pr["repo"], pr["number"], pr["url"], pr["title"]))
             db.commit()
             item = board.call("companies/" + c["companyId"] + "/issues", "POST", {
-                "title": title, "description": f'{pr["url"]}\n\n{marker}', "status": "in_review",
+                "title": title, "description": f'{pr["url"]}\n\n{marker}\n{TRACKING}', "status": "in_review",
                 "projectId": c["projectId"], "assigneeUserId": c["userId"], "idempotencyKey": marker})
             verify_issue(item, c, marker)
             require(item.get("assigneeUserId") == c["userId"], "Paperclip operator assignment was not verified.")
@@ -218,8 +222,12 @@ def sync(db, board, read=github):
     for node, key in existing.items():
         if node in rows or not key["active"]:
             continue
-        if node in observed and observed[node].get("status") not in {"done", "cancelled"}:
-            updated = board.call("issues/" + key["issue"], "PATCH", {"status": "done"})
+        if node in observed:
+            item = observed[node]
+            change = {"status": "done"}
+            if item["description"].endswith("\n" + TRACKING):
+                change["description"] = item["description"].removesuffix("\n" + TRACKING)
+            updated = board.call("issues/" + key["issue"], "PATCH", change)
             verify_issue(updated, c, mark(scope, node), key["issue"])
         db.execute("update mapping set active=0, issue=? where node=?", (key["issue"], node))
         db.commit()

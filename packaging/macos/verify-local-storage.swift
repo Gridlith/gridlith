@@ -111,5 +111,124 @@ func verifyLocalViewerStorage() throws {
     rejects { try mixed.validate() }
     mixed.scope = "unknown"
     rejects { try mixed.validate() }
-    print("Private local storage and project scope checks passed.")
+    try verifyReviewControls()
+    verifyChromeProfileRouting()
+    print("Private local storage, project scope and Mac review controls passed.")
+}
+
+private func verifyReviewControls() throws {
+    let raw = "https://github.com/Example/Project/pull/7/files#diff"
+    let review = GitHubReview(raw)!
+    precondition(review.url.absoluteString == "https://github.com/example/project/pull/7")
+    for invalid in ["https://github.com.evil.test/a/b/pull/7", "https://user@github.com/a/b/issues/7",
+                    "https://github.com/a/../pull/7", "https://github.com/a/b/pull/0"] {
+        precondition(GitHubReview(invalid) == nil)
+    }
+    var commands: [[String]] = [], events: [Int] = []
+    var reply: ((String?) -> Void)?
+    var foreground: pid_t? = 42
+    var permitted = true, permissionRequests = 0, overlay = false
+    let browser = ReviewBrowser(command: { args, fn in commands.append(args); reply = fn },
+                                front: { foreground }, checkPermission: { permitted },
+                                requestPermission: { permissionRequests += 1; return false }, scroll: { _, lines, _ in
+                                    guard !overlay else { return false }; events.append(lines); return true
+                                })
+    browser.focus(review); reply?("1:2")
+    browser.move(review, delta: 1); precondition(commands.last?.suffix(2) == ["1","2"])
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3])
+    browser.move(review, delta: 2); reply?(""); precondition(events == [3])
+    browser.move(review, delta: 4); foreground = nil
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3])
+
+    foreground = 42; permitted = false
+    var permissionNotice = ""
+    browser.report = { permissionNotice = $0 }
+    for _ in 0..<2 {
+        browser.move(review, delta: 1)
+        reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    }
+    precondition(events == [3] && permissionRequests == 1 && permissionNotice.contains("Accessibility"))
+    permitted = true; overlay = true
+    browser.move(review, delta: 1)
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3] && permissionNotice.contains("overlay"))
+    let composer = ReplyComposer()
+    var keys: [Bool] = [], drafts: [[String]] = [], messages: [String] = []
+    composer.present = { _,_ in }; composer.editorFocused = { _,_ in true }
+    composer.canDictate = { "Permission required" }
+    composer.report = { messages.append($0) }
+    composer.sendModifier = { keys.append($0) }
+    composer.changed = { drafts.append([$0, $1, $2, $3]) }
+    func record(_ pressed: Bool, _ key: String = "generation", cancelled: Bool = false) {
+        composer.record(id: "issue", review: review, url: raw, key: key, pressed: pressed, cancelled: cancelled)
+    }
+    func waitForHold() {
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while keys.last != true && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        precondition(keys.last == true, "Timed out waiting for the Record hold event")
+    }
+    record(true); precondition(keys.isEmpty && messages == ["Permission required"])
+    let notification = Notification(name: NSText.didChangeNotification)
+    composer.field.string = #"a quoted draft " & <script>"#
+    composer.textDidChange(notification)
+    precondition(drafts.last == ["issue", raw, "generation", composer.field.string])
+    composer.field.string = String(repeating: "é", count: 6500)
+    composer.textDidChange(notification); precondition(drafts.last?.last == "" && messages.last!.contains("12 KiB"))
+    composer.canDictate = { nil }
+    record(true); record(false); record(true); record(false)
+    precondition(keys == [true])
+    record(true); record(false); precondition(keys == [true,false])
+    record(true)
+    waitForHold()
+    record(false); precondition(keys == [true,false,true,false])
+    precondition(messages.contains(where: { $0.contains("Record held") }) && messages.last?.contains("Record released") == true)
+    var discarded = false
+    composer.discardRecording = { discarded = true }
+    record(true)
+    waitForHold()
+    composer.editorFocused = { _,_ in false }
+    composer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    precondition(discarded && keys.suffix(2) == [true, false])
+    composer.record(id: "issue", review: review, url: raw, key: "generation", pressed: false, cancelled: true, clearDraft: true)
+    precondition(composer.field.string.isEmpty)
+    let count = drafts.count
+    composer.field.string = "stale"; composer.textDidChange(notification)
+    precondition(drafts.count == count)
+}
+
+private func verifyChromeProfileRouting() {
+    let url = "https://github.com/example/review/pull/1"
+    func exercise(_ names: [String: String], drift: Bool = false) -> ([String], String?) {
+        var current = "1", log: [String] = []
+        let result = focusReviewWindow(url, perform: { args in
+            log.append(args[0] + ":" + current)
+            switch args[0] {
+            case "prepare": return "1"
+            case "candidates": return #"{"original":"1","matches":["2","3"]}"#
+            case "raise", "restore":
+                if drift && args[0] == "restore" { return "" }
+                guard args[2] == current else { return "" }
+                current = args[3]; return "raised"
+            case "select": return current + ":7"
+            case "fallback": return current + ":9"
+            default: return nil
+            }
+        }, marker: {
+            guard let label = names[current] else { return nil }
+            return ChromeProfileMarker(label: label, window: current as NSString)
+        }, pause: {})
+        return (log, result)
+    }
+    let reused = exercise(["1":"Operator", "2":"Other", "3":"Operator"])
+    precondition(reused.1 == "3:7" && reused.0.contains("restore:2") && !reused.0.contains("select:2"))
+    let ambiguous = exercise(["1":"Operator", "2":"Other"])
+    precondition(ambiguous.1 == "1:9" && ambiguous.0.contains("restore:3") && !ambiguous.0.contains("select:3"))
+    let denied = exercise([:])
+    precondition(denied.0 == ["prepare:1", "fallback:1"])
+    let interrupted = exercise(["1":"Operator", "2":"Other"], drift: true)
+    precondition(interrupted.1 == nil && !interrupted.0.contains("fallback:2"))
 }

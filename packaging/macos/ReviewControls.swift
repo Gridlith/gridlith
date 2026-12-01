@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+import AppKit
+import ApplicationServices
+
+struct GitHubReview: Equatable {
+    let url: URL
+    init?(_ input: String) {
+        guard let c = URLComponents(string: input), c.scheme == "https", c.host?.lowercased() == "github.com",
+              c.port == nil, c.user == nil, c.password == nil else { return nil }
+        let parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 5, parts[0].isEmpty,
+              parts[1...2].allSatisfy({ $0 != "." && $0 != ".." && $0.range(of: #"^[A-Za-z0-9_.-]{1,100}\z"#, options: .regularExpression) != nil }),
+              ["pull", "issues"].contains(String(parts[3])),
+              parts[4].range(of: #"^[1-9][0-9]{0,15}\z"#, options: .regularExpression) != nil,
+              let value = URL(string: "https://github.com/" + parts[1...4].joined(separator: "/").lowercased()) else { return nil }
+        url = value
+    }
+}
+
+struct ChromeTab {
+    let review: GitHubReview
+    let window: String
+    let tab: String
+}
+
+final class ReviewBrowser {
+    typealias Command = ([String], @escaping (String?) -> Void) -> Void
+    private static let automationQueue = DispatchQueue(label: "dev.gridlith.operator.chrome", qos: .userInitiated)
+    private let command: Command
+    private let front: () -> pid_t?
+    private let checkPermission: () -> Bool
+    private let requestPermission: () -> Bool
+    private var askedForScrollPermission = false
+    private let scroll: (pid_t, Int, CGRect) -> Bool
+    private var current: ChromeTab?
+    private var revision = 0
+    private var pending = 0
+    private var checking = false
+    var report: (String) -> Void = { _ in }
+
+    init(command: @escaping Command = ReviewBrowser.chrome, front: @escaping () -> pid_t? = {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.google.Chrome" else { return nil }
+        return app.processIdentifier
+    }, checkPermission: @escaping () -> Bool = CGPreflightPostEventAccess,
+       requestPermission: @escaping () -> Bool = CGRequestPostEventAccess,
+       scroll: @escaping (pid_t, Int, CGRect) -> Bool = { pid, lines, frame in
+        let location = CGPoint(x: frame.midX, y: frame.minY + (frame.height + 100) * 0.5)
+        // Chrome consumes hardware-style wheel events in the renderer under the pointer.
+        // Never post one through an overlapping app, menu, sheet or floating panel.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]],
+              let hit = list.first(where: { info in
+                  guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                        let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+                  return (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 && rect.contains(location)
+              }),
+              (hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+              (hit[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+              let hitBounds = hit[kCGWindowBounds as String] as? NSDictionary,
+              let hitFrame = CGRect(dictionaryRepresentation: hitBounds),
+              abs(hitFrame.minX - frame.minX) <= 3, abs(hitFrame.minY - frame.minY) <= 3,
+              abs(hitFrame.width - frame.width) <= 3, abs(hitFrame.height - frame.height) <= 3 else { return false }
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { return false }
+        event.location = location
+        event.post(tap: .cghidEventTap)
+        return true
+    }) {
+        self.command = command; self.front = front; self.scroll = scroll
+        self.checkPermission = checkPermission; self.requestPermission = requestPermission
+    }
+
+    static func chrome(_ args: [String], completion: @escaping (String?) -> Void) {
+        guard let script = Bundle.main.url(forResource: "ChromeReview", withExtension: "js") else { completion(nil); return }
+        automationQueue.async {
+            func run(_ arguments: [String]) -> String? {
+                let proc = Process(), out = Pipe()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                proc.arguments = ["-l", "JavaScript", script.path] + arguments
+                proc.standardOutput = out; proc.standardError = FileHandle.nullDevice
+                do {
+                    try proc.run()
+                    let data = out.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0 else { return nil }
+                    return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                } catch { return nil }
+            }
+            let value = args.first == "focus" ? focusReviewWindow(args[1], perform: run) : run(args)
+            DispatchQueue.main.async { completion(value) }
+        }
+    }
+
+    func reset() { current = nil; revision += 1; pending = 0; checking = false }
+
+    func focus(_ review: GitHubReview) {
+        reset()
+        let request = revision
+        command(["focus", review.url.absoluteString]) { result in
+            guard self.revision == request else { return }
+            let parts = result?.split(separator: ":") ?? []
+            guard parts.count == 2, parts.allSatisfy({ Int($0) != nil }) else {
+                self.report("Use a regular Google Chrome window and allow Gridlith under Privacy & Security → Automation.")
+                return
+            }
+            self.current = ChromeTab(review: review, window: String(parts[0]), tab: String(parts[1]))
+        }
+    }
+
+    func move(_ review: GitHubReview, delta: Int) {
+        guard delta != 0 else { return }
+        guard let tab = current, tab.review == review, front() != nil else {
+            report("Press Focus to bring this review to the front before scrolling.")
+            return
+        }
+        pending = min(30, max(-30, pending + min(12, max(-12, delta))))
+        guard !checking else { return }
+        checking = true
+        let request = revision, started = ProcessInfo.processInfo.systemUptime
+        command(["check", review.url.absoluteString, tab.window, tab.tab]) { result in
+            guard self.revision == request else { return }
+            let lines = self.pending
+            self.checking = false; self.pending = 0
+            guard let data = result?.data(using: .utf8),
+                  let bounds = try? JSONDecoder().decode([String: Double].self, from: data),
+                  let x = bounds["x"], let y = bounds["y"], let w = bounds["width"], let h = bounds["height"],
+                  w >= 150, h >= 220, let pid = self.front(), lines != 0,
+                  ProcessInfo.processInfo.systemUptime - started < 2 else {
+                self.report("Scroll target changed or Chrome is busy. Press Focus, then turn Master.")
+                return
+            }
+            if !self.checkPermission() {
+                let prompt = !self.askedForScrollPermission
+                self.askedForScrollPermission = true
+                if !prompt || !self.requestPermission() {
+                    self.report("Scrolling needs Gridlith in System Settings → Privacy & Security → Accessibility. Return to Chrome and turn the encoder again.")
+                    return
+                }
+            }
+            guard self.front() == pid,
+                  self.scroll(pid, lines * 3, CGRect(x: x, y: y, width: w, height: h)) else {
+                self.report("Bring the review window to the front and close any overlay before scrolling.")
+                return
+            }
+        }
+    }
+}
+
+final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 245),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    let field = NSTextView()
+    var report: (String) -> Void = { _ in }
+    var changed: (String, String, String, String) -> Void = { _,_,_,_ in }
+    private var activeID: String?
+    private var activeKey: String?
+    private var wireURL: String?
+    private var review: GitHubReview?
+    private var drafts: [String:String] = [:]
+    private var held = false
+    private var locked = false
+    private var startTimer: Timer?
+    private var lastTap: TimeInterval?
+    private var down = false
+    private var ignoreRelease = false
+    var canDictate: () -> String? = {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.electron.wispr-flow").isEmpty else {
+            return "Open Wispr Flow to dictate. You can type in the reply draft."
+        }
+        guard CGPreflightPostEventAccess() || CGRequestPostEventAccess() else {
+            return "Allow Gridlith in Accessibility to use Wispr. You can type in the reply draft."
+        }
+        return nil
+    }
+    var present: (NSWindow, NSTextView) -> Void = { window, field in
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless(); window.makeFirstResponder(field)
+    }
+    var editorFocused: (NSWindow, NSTextView) -> Bool = { window, field in
+        NSApp.isActive && window.isKeyWindow && window.firstResponder === field
+    }
+    var sendModifier: (Bool) -> Void = ReplyComposer.pushToTalk
+    var discardRecording: () -> Void = {
+        // Flow listens globally for Escape while its shortcut is held.
+        for pressed in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: pressed)?.post(tap: .cghidEventTap)
+        }
+    }
+
+
+    override init() {
+        super.init()
+        window.isReleasedWhenClosed = false; window.delegate = self
+        let container = NSView()
+        let scroller = NSScrollView()
+        scroller.hasVerticalScroller = true
+        let guide = NSTextField(wrappingLabelWithString: "On Push or in Session matrix, choose Ask agent or Post comment. Check the destination and wording, then press Confirm.")
+        guide.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        guide.textColor = .secondaryLabelColor
+        for view in [scroller, guide] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(view)
+        }
+        window.contentView = container
+        window.minSize = NSSize(width: 355, height: 170)
+        NSLayoutConstraint.activate([
+            scroller.topAnchor.constraint(equalTo: container.topAnchor),
+            scroller.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroller.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroller.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -8),
+            guide.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            guide.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            guide.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
+        ])
+        container.layoutSubtreeIfNeeded()
+        field.isRichText = false; field.allowsUndo = true
+        field.font = .systemFont(ofSize: 16); field.textContainerInset = NSSize(width: 14, height: 12)
+        field.isVerticallyResizable = true; field.autoresizingMask = [.width]
+        field.textContainer?.widthTracksTextView = true; field.frame = scroller.contentView.bounds
+        field.delegate = self; scroller.documentView = field; window.center()
+    }
+
+    static func pushToTalk(_ pressed: Bool) {
+        if UserDefaults.standard.bool(forKey: "wisprControlOption") {
+            let keys: [(CGKeyCode, CGEventFlags)] = pressed
+                ? [(59, .maskControl), (58, [.maskControl, .maskAlternate])]
+                : [(58, .maskControl), (59, [])]
+            for (key, flags) in keys {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: pressed) else { continue }
+                event.type = .flagsChanged; event.flags = flags; event.post(tap: .cghidEventTap)
+            }
+            return
+        }
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: pressed) else { return }
+        event.type = .flagsChanged
+        event.flags = pressed ? [.maskSecondaryFn] : []
+        event.post(tap: .cghidEventTap)
+    }
+    private var focused: Bool { editorFocused(window, field) }
+    func stop() {
+        if held || locked { discardRecording() }
+        startTimer?.invalidate(); startTimer = nil
+        if held || locked { sendModifier(false) }
+        held = false; locked = false; down = false; ignoreRelease = false; lastTap = nil
+    }
+    func reset() {
+        stop(); window.orderOut(nil); drafts.removeAll(); activeID = nil; activeKey = nil; wireURL = nil; review = nil; field.string = ""
+    }
+    func windowWillClose(_ notification: Notification) { stop() }
+    func windowDidResignKey(_ notification: Notification) { stop() }
+    func textDidChange(_ notification: Notification) {
+        guard let id = activeID, let key = activeKey, let url = wireURL else { return }
+        let value = field.string
+        guard value.utf8.count <= 12 * 1024 else {
+            window.title = "Reply draft exceeds 12 KiB · Shorten it to preview on Push"
+            changed(id, url, key, "")
+            report("Reply draft exceeds 12 KiB. Shorten it to preview on Push.")
+            return
+        }
+        window.title = "Message draft · " + (review?.url.path ?? "")
+        drafts[id + " " + url] = value
+        changed(id, url, key, value)
+    }
+    func record(id: String, review: GitHubReview, url: String, key: String, pressed: Bool, cancelled: Bool, clearDraft: Bool = false) {
+        if cancelled {
+            if activeID == id && self.review == review && wireURL == url && activeKey == key {
+                stop(); activeKey = nil; window.orderOut(nil)
+                if clearDraft { drafts.removeValue(forKey: id + " " + url); field.string = "" }
+            }
+            return
+        }
+        if !pressed {
+            guard activeID == id, self.review == review, wireURL == url, activeKey == key, down else { return }
+            down = false; startTimer?.invalidate(); startTimer = nil
+            if ignoreRelease { ignoreRelease = false; return }
+            if held {
+                sendModifier(false); held = false; lastTap = nil
+                report("Record released. Waiting for Wispr to insert the reply draft.")
+            }
+            else { lastTap = ProcessInfo.processInfo.systemUptime }
+            return
+        }
+        guard !down else { return }
+        if activeID != id || self.review != review || activeKey != key || wireURL != url {
+            stop(); activeID = id; self.review = review; activeKey = key; wireURL = url
+            field.string = drafts[id + " " + url] ?? ""
+            if !field.string.isEmpty { changed(id, url, key, field.string) }
+        }
+        window.title = "Message draft · " + review.url.path
+        present(window, field)
+        if let error = canDictate() { report(error); return }
+        report("Reply draft open. Hold Record to dictate or double-tap to lock.")
+        down = true
+        if locked {
+            sendModifier(false); locked = false; ignoreRelease = true; lastTap = nil
+            report("Recording stopped. Waiting for Wispr to insert the reply draft."); return
+        }
+        if let first = lastTap, ProcessInfo.processInfo.systemUptime - first <= 0.4, focused {
+            sendModifier(true); locked = true; ignoreRelease = true; lastTap = nil
+            report("Record locked. Tap Record once to stop."); return
+        }
+        lastTap = nil
+        startTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: false) { [weak self] _ in
+            guard let self, self.down else { return }
+            guard self.focused else { self.report("Click the reply draft, then hold Record again."); return }
+            self.sendModifier(true); self.held = true
+            self.report("Record held. Speak, then release to preview the draft.")
+        }
+    }
+}

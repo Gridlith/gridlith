@@ -332,3 +332,322 @@ test('only a witnessed completion pulses, immediately drops actions, and a stale
   await session.act({ type: 'pad', row: 0, column: 1, frameKey: before });
   assert.equal(session.frame().selectedId, null);
 });
+
+test('hardware dictation binds a draft to a selected destination and never submits it', async () => {
+  const first = {
+    id: 'first',
+    title: 'Review',
+    revision: 'one',
+    projectId: 'p',
+    text: '',
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    options: [],
+  };
+  const second = { ...first, id: 'second', primaryUrl: 'https://github.com/example/project/pull/2' };
+  const commands = [];
+  const s = createSession(
+    { list: async () => [first, second] },
+    { macControl: (command) => commands.push(command) },
+  );
+  await s.refresh();
+  const act = (event, physical = true) => s.act({ frameKey: s.frame().frameKey, ...event }, physical);
+  await act({ type: 'record', pressed: true }, false);
+  assert.deepEqual(commands, []);
+  await act({ type: 'scroll', delta: 1 });
+  assert.equal(s.frame().scroll, 1);
+  await act({ type: 'record', pressed: true });
+  assert.equal(s.frame().scroll, 0);
+  const bound = commands[0].record;
+  assert.equal(bound.id, first.id);
+  assert.equal(bound.url, first.primaryUrl);
+  const pressFrame = s.frame().frameKey;
+  await act({ type: 'record', pressed: true });
+  assert.equal(commands.length, 1);
+  s.updateDraft({ ...bound, text: 'Check the title.' });
+  assert.equal(s.frame().draft.text, 'Check the title.');
+  await act({ type: 'record', pressed: false, frameKey: pressFrame });
+  assert.equal(commands[1].record.pressed, false);
+  await act({ type: 'pageScroll', delta: 3 });
+  assert.deepEqual(commands[2], { pageScroll: { url: first.primaryUrl, delta: 3 } });
+  await act({ type: 'confirm' });
+  await act({ type: 'next' });
+  await act({ type: 'pad', row: 0, column: 1 });
+  assert.equal(commands.at(-1).record.cancelled, true);
+  s.updateDraft({ ...bound, text: 'Late text' });
+  assert.equal(s.frame().draft, undefined);
+  await act({ type: 'pad', row: 0, column: 0 });
+  await act({ type: 'record', pressed: true });
+  assert.notEqual(commands.at(-1).record.key, bound.key);
+  s.updateDraft({ ...bound, text: 'Old draft after returning' });
+  assert.equal(s.frame().draft, undefined);
+  s.cancelRecording();
+});
+
+test('a same-destination revision clears stale choices and preserves held dictation and its preview', async () => {
+  let item = {
+    id: 'task',
+    title: 'Review',
+    revision: '1',
+    text: 'Which option?',
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    options: [{ id: 'yes', label: 'Yes' }],
+  };
+  const commands = [];
+  const session = createSession({ list: async () => [item] }, { macControl: (c) => commands.push(c) });
+  await session.refresh();
+  const act = (event) => session.act({ frameKey: session.frame().frameKey, ...event }, true);
+  await act({ type: 'option', index: 0 });
+  const stale = session.frame().pending.nonce;
+  item = { ...item, revision: '2', title: 'New title' };
+  await session.refresh();
+  assert.equal(session.frame().pending, null);
+  await act({ type: 'confirm', nonce: stale });
+  const pressFrame = session.frame().frameKey;
+  await act({ type: 'record', pressed: true });
+  const bound = commands[0].record;
+  session.updateDraft({ ...bound, text: 'First words' });
+  item = { ...item, revision: '3', title: 'Revised title' };
+  await session.refresh();
+  assert.equal(commands.length, 1);
+  assert.equal(session.frame().draft.text, 'First words');
+  await act({ type: 'record', pressed: false, frameKey: pressFrame });
+  assert.deepEqual(commands[1], { record: { ...bound, pressed: false } });
+  session.updateDraft({ ...bound, text: 'Final words' });
+  item = { ...item, revision: '4', options: [] };
+  await session.refresh();
+  assert.equal(session.frame().draft.text, 'Final words');
+  item = { ...item, primaryUrl: 'https://github.com/example/project/pull/2' };
+  await session.refresh();
+  assert.equal(commands.at(-1).record.cancelled, true);
+  assert.equal(session.frame().draft, undefined);
+});
+
+async function draftSession(dispatchDraft) {
+  const item = {
+    id: 'pr-review',
+    revision: '1',
+    title: 'Review the pull request',
+    text: 'A pull request needs attention.',
+    options: [],
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    agentDestination: 'Reviewer · Paperclip issue R-1',
+  };
+  let closed = false;
+  const session = createSession(
+    {
+      listSnapshot: async () => ({
+        items: closed ? [] : [{ ...item }],
+        completedIds: closed ? [item.id] : [],
+      }),
+    },
+    { dispatchDraft },
+  );
+  await session.refresh();
+  return {
+    session,
+    item,
+    close: () => {
+      closed = true;
+    },
+    act: (type, data) => session.act({ type, frameKey: session.frame().frameKey, ...data }),
+  };
+}
+
+test('agent instructions preview exact text, dispatch once and retain the task until witnessed closure', async () => {
+  const calls = [];
+  const { session, item, act, close } = await draftSession((intent) => calls.push(intent));
+  const text = 'Close this PR.\n\n  Preserve the branch. ';
+  assert.equal(session.frame().items[0].canDraft, true);
+  assert.equal(session.frame().items[0].canRecord, false);
+  await act('draftEdit', { text });
+  const before = session.frame();
+  assert.equal(before.draft.destination, item.agentDestination);
+  assert.equal(before.draft.url, item.primaryUrl);
+  assert.equal(before.draft.mode, 'agent');
+  assert.equal(before.draft.text, text);
+  assert.equal(calls.length, 0);
+  const confirm = { type: 'draftConfirm', frameKey: before.frameKey, nonce: before.draft.nonce };
+  await Promise.all([session.act(confirm, true), session.act(confirm)]);
+  await session.act(confirm);
+  assert.deepEqual(calls, [{ item, text, mode: 'agent', requestId: before.draft.nonce }]);
+  assert.equal(session.frame().draft.status, 'sent');
+  await session.refresh();
+  await act('pad', { row: 0, column: 0 });
+  assert.equal(session.frame().items[0].deliveryStatus, 'Sent to agent');
+  assert.equal(session.frame().cells[0].completing, undefined);
+  await act('draftEdit', { text });
+  assert.equal(session.frame().draft.canConfirm, false);
+  close();
+  await session.refresh();
+  assert.equal(session.frame().cells[0].completing, true);
+  assert.equal(session.frame().draft, undefined);
+});
+
+test('editing text, changing the route, or reassigning an agent invalidates the preview', async () => {
+  const calls = [];
+  const { session, item, act } = await draftSession((intent) => calls.push(intent));
+  await act('draftEdit', { text: 'Close it.' });
+  const first = session.frame().draft;
+  await act('draftEdit', { text: 'Keep it open.' });
+  await act('draftConfirm', { nonce: first.nonce });
+  const edited = session.frame().draft;
+  item.agentDestination = 'Second reviewer · Paperclip issue R-1';
+  await act('draftConfirm', { nonce: edited.nonce });
+  assert.equal(session.frame().draft.destination, item.agentDestination);
+  await act('draftMode', { mode: 'comment' });
+  const comment = session.frame().draft;
+  assert.equal(comment.text, 'Keep it open.');
+  assert.equal(comment.destination, item.primaryUrl);
+  await act('draftConfirm', { nonce: edited.nonce });
+  assert.equal(calls.length, 0);
+  await act('draftConfirm', { nonce: comment.nonce });
+  assert.deepEqual(calls, [{ item, text: comment.text, mode: 'comment', requestId: comment.nonce }]);
+  assert.equal(session.frame().items[0].deliveryStatus, 'Comment posted');
+  await act('draftEdit', { text: 'A new message' });
+  assert.equal(session.frame().draft.mode, 'agent');
+});
+
+test('unknown delivery remains unverified across reselection; safe rejection requires a fresh confirmation', async () => {
+  let writes = 0;
+  const { session, act } = await draftSession(() => {
+    writes++;
+    if (writes === 1) throw Object.assign(Error(), { code: 'DRAFT_NOT_SENT' });
+    throw Error('connection lost after submitting');
+  });
+  await act('draftEdit', { text: 'Please investigate.' });
+  const nonce = session.frame().draft.nonce;
+  await act('draftConfirm', { nonce });
+  assert.equal(session.frame().draft.status, 'failed');
+  assert.equal(session.frame().draft.canConfirm, true);
+  await act('draftConfirm', { nonce });
+  assert.equal(writes, 1);
+  await act('draftConfirm', { nonce: session.frame().draft.nonce });
+  assert.equal(session.frame().draft.status, 'unknown');
+  await session.refresh();
+  await act('pad', { row: 0, column: 0 });
+  await act('draftEdit', { text: 'Please investigate.' });
+  assert.equal(session.frame().draft.status, 'unknown');
+  assert.equal(session.frame().draft.canConfirm, false);
+  await act('draftConfirm', { nonce: session.frame().draft.nonce });
+  assert.equal(writes, 2);
+});
+
+test('no implicit fallback or send when writer, assigned agent or wording is missing', async () => {
+  const { session, item, act } = await draftSession();
+  await act('draftEdit', { text: 'Hello' });
+  assert.equal(session.frame().draft.canConfirm, false);
+  item.agentDestination = undefined;
+  await session.refresh();
+  assert.equal(session.frame().draft.mode, 'agent');
+  assert.equal(session.frame().draft.destination, '');
+  const second = await draftSession(() => assert.fail('unexpected dispatch'));
+  second.item.agentDestination = undefined;
+  await second.session.refresh();
+  await second.act('draftEdit', { text: 'Hello' });
+  assert.equal(second.session.frame().draft.canConfirm, false);
+  await second.act('draftMode', { mode: 'comment' });
+  assert.equal(second.session.frame().draft.canConfirm, true);
+  await second.act('draftEdit', { text: '  \n' });
+  assert.equal(second.session.frame().draft.canConfirm, false);
+});
+
+test('a rejected message can switch destination only through a new preview and confirmation', async () => {
+  const calls = [];
+  const { session, item, act } = await draftSession((intent) => {
+    calls.push(intent);
+    if (intent.mode === 'agent') throw Object.assign(Error(), { code: 'DRAFT_NOT_SENT' });
+  });
+  const text = 'Inspect the review.';
+  await act('draftEdit', { text });
+  await act('draftConfirm', { nonce: session.frame().draft.nonce });
+  const refused = session.frame().draft;
+  assert.equal(refused.canChangeMode, true);
+  await act('draftMode', { mode: 'comment' });
+  const alternate = session.frame().draft;
+  assert.equal(alternate.destination, item.primaryUrl);
+  assert.equal(alternate.text, text);
+  assert.notEqual(alternate.nonce, refused.nonce);
+  await act('draftConfirm', { nonce: refused.nonce });
+  assert.equal(calls.length, 1);
+  await act('draftConfirm', { nonce: alternate.nonce });
+  assert.deepEqual(
+    calls.map((c) => c.mode),
+    ['agent', 'comment'],
+  );
+  assert.equal(session.frame().draft.canChangeMode, false);
+  await act('draftMode', { mode: 'agent' });
+  assert.equal(session.frame().draft.mode, 'comment');
+});
+
+test('device retries and pressing the selected pad preserve the reviewed web draft', async () => {
+  const { session, act } = await draftSession(() => assert.fail('unexpected delivery'));
+  await act('draftEdit', { text: 'Please keep the branch.' });
+  await act('draftMode', { mode: 'comment' });
+  await act('scroll', { delta: 1 });
+  const before = session.frame();
+  session.cancelRecording();
+  session.cancelRecording();
+  await act('pad', { row: 0, column: 0 });
+  assert.deepEqual(session.frame().draft, before.draft);
+  assert.equal(session.frame().scroll, before.scroll);
+  await act('cancel');
+  assert.equal(session.frame().draft, undefined);
+  await act('draftConfirm', { nonce: before.draft.nonce });
+});
+
+test('interrupting device capture preserves preview but rejects late native text', async () => {
+  const { item } = await draftSession();
+  const commands = [];
+  const session = createSession({ list: async () => [item] }, { macControl: (cmd) => commands.push(cmd) });
+  await session.refresh();
+  const press = () =>
+    session.act({ type: 'record', pressed: true, frameKey: session.frame().frameKey }, true);
+  await press();
+  const first = commands[0].record;
+  session.updateDraft({ ...first, text: 'Original' });
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey }, true);
+  assert.equal(commands.length, 1);
+  session.updateDraft({ ...first, text: 'Second sentence' });
+  const preview = session.frame().draft;
+  session.cancelRecording();
+  assert.deepEqual(commands.at(-1).record, { ...first, pressed: false, cancelled: true });
+  session.updateDraft({ ...first, text: 'Late paste' });
+  assert.deepEqual(session.frame().draft, preview);
+  await press();
+  assert.notEqual(commands.at(-1).record.key, first.key);
+});
+
+for (const status of ['sent', 'unknown']) {
+  test(`a refresh during delayed ${status} delivery cannot rearm the confirmed message`, async () => {
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let calls = 0;
+    const { session, item, act } = await draftSession(() => {
+      calls++;
+      started.resolve();
+      return response.promise;
+    });
+    await act('draftEdit', { text: 'Please check the release notes.' });
+    const confirmed = session.frame().draft;
+    const sending = act('draftConfirm', { nonce: confirmed.nonce });
+    await started.promise;
+    item.revision = '2';
+    await session.refresh();
+    assert.equal(session.frame().draft.status, 'sending');
+    assert.equal(session.frame().draft.nonce, confirmed.nonce);
+    assert.equal(session.frame().draft.canConfirm, false);
+    if (status === 'unknown') response.reject(Error('delivery response lost'));
+    else response.resolve();
+    await sending;
+    item.revision = '3';
+    item.agentDestination = 'New reviewer · Paperclip issue R-1';
+    await session.refresh();
+    const receipt = session.frame().draft;
+    assert.equal(receipt.status, status);
+    assert.equal(receipt.destination, confirmed.destination);
+    assert.equal(receipt.canConfirm, false);
+    await act('draftConfirm', { nonce: receipt.nonce });
+    await act('draftConfirm', { nonce: confirmed.nonce });
+    assert.equal(calls, 1);
+  });
+}

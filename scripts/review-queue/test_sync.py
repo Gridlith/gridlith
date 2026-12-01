@@ -69,10 +69,13 @@ class ReviewSync(unittest.TestCase):
         self.assertEqual(self.run_sync()["unchanged"],1)
         self.rows=[]
         self.detail["requested_teams"]=[{"name":"team"}]
-        with self.assertRaises(SyncError):
-            self.run_sync()
+        self.assertEqual(self.run_sync()["retired"],0)
         self.assertEqual(next(iter(self.board.issues.values()))["status"],"in_review")
         self.detail["requested_teams"]=[]
+        next(iter(self.board.issues.values()))["status"]="done"
+        self.assertEqual(self.run_sync()["updated"],1)
+        self.assertEqual(next(iter(self.board.issues.values()))["status"],"in_review")
+        self.detail["state"]="closed"
         self.assertEqual(self.run_sync()["retired"],1)
         self.rows=[row(1)]
         self.assertEqual(self.run_sync()["updated"],1)
@@ -90,6 +93,7 @@ class ReviewSync(unittest.TestCase):
         with self.assertRaises(SyncError):
             self.run_sync()
         self.rows=[]
+        self.detail["state"]="closed"
         self.assertEqual(self.run_sync()["retired"],1)
         self.assertEqual(next(iter(self.board.issues.values()))["status"],"done")
 

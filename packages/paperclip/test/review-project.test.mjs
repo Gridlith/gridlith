@@ -70,6 +70,7 @@ function fixture() {
         return Response.json({ id: 'project', companyId: 'company', name: 'Review backlog' });
       if (pathname === '/api/companies/company/issues') {
         assert.equal(searchParams.get('projectId'), 'project');
+        assert.equal(searchParams.has('view'), false);
         assert.equal(searchParams.get('sortField'), 'id');
         const cursor = searchParams.get('afterId');
         const start = cursor ? rows.findIndex((row) => row.id === cursor) + 1 : 0;
@@ -199,4 +200,52 @@ test('read-only project member sees the task without ability to submit an answer
     source.answer({ id: card.id, revision: card.revision, optionId: 'one', confirmed: true }),
   );
   assert.deepEqual(state.posts, []);
+});
+
+test('only a canonical PR in the importer envelope supplies a primary destination', async () => {
+  const { source, state } = fixture();
+  const task = state.rows[0];
+  const url = 'https://github.com/example/widgets/pull/12';
+  const marker = `gridlith-review-${'a'.repeat(64)}`;
+  task.description = `${url}\n\n${marker}`;
+  const [card] = await source.list();
+  assert.equal(card.primaryUrl, url);
+  assert.equal(card.sourceUrl, 'https://board.example.test/TEST/issues/alpha');
+  const malformed = [
+    url,
+    `${url}\n\ngridlith-review-x`,
+    `Read ${url}\n\n${marker}`,
+    ...[
+      'https://github.com@other.test/example/widgets/pull/12',
+      'https://github.com/example/../pull/12',
+      'https://github.com/example/widgets/pull/12?token=removed',
+      'https://github.com/example/widgets/pull/12#open',
+      'https://github.com/example/widgets/issues/12',
+      'https://other.test/example/widgets/pull/12',
+      'file:///tmp/file',
+      'https://github.com/example/widgets/pull/00',
+    ].map((value) => `${value}\n\n${marker}`),
+    `${url}\n\n${marker}\nextra`,
+  ];
+  for (const description of malformed) {
+    task.description = description;
+    const [ordinary] = await source.list();
+    assert.equal(ordinary.primaryUrl, undefined);
+    assert.equal(ordinary.sourceUrl, card.sourceUrl);
+  }
+});
+
+test('an imported PR remains visible until the importer confirms closure', async () => {
+  const { state, source } = fixture();
+  const row = state.rows.find((row) => row.status === 'done');
+  const url = 'https://github.com/example/widgets/pull/8';
+  const description = `${url}\n\ngridlith-review-${'a'.repeat(64)}`;
+  row.description = `${description}\ngridlith-track-until-closed`;
+  const tracked = await source.listSnapshot();
+  assert.equal(tracked.items.find((item) => item.id === row.id).primaryUrl, url);
+  assert.ok(!tracked.completedIds.includes(row.id));
+  row.description = description;
+  const closed = await source.listSnapshot();
+  assert.ok(closed.completedIds.includes(row.id));
+  assert.ok(!closed.items.some((item) => item.id === row.id));
 });

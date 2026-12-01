@@ -36,6 +36,12 @@
         <p>Each row is a project. Tasks move left as completed work leaves the row. Unread questions blink. High priority blinks twice as fast. Opened questions stay solid.</p>
       </section>
       <section aria-label="Selected task" id="detail"></section>
+      <section id="composer" hidden aria-label="Draft message">
+        <div class="message-heading"><label for="draft-text">Message</label><span id="draft-confirm"></span></div>
+        <textarea id="draft-text" rows="4"></textarea>
+        <small id="draft-error" role="status"></small>
+        <aside id="draft-actions" aria-label="Message actions"></aside>
+      </section>
     </div>
   </div>
   <p id="result" role="status"></p>

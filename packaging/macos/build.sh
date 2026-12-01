@@ -36,6 +36,8 @@ tar -xf "$archive" -C "$scratch" "$release/bin/node" "$release/LICENSE"
 cp "$scratch/$release/bin/node" "$bin/node"
 cp "$scratch/$release/LICENSE" "$resources/licenses/Node-LICENSE"
 cp "$repo/LICENSE" "$repo/NOTICE" "$resources/licenses/"
+mkdir -p "$resources/review-queue"
+cp "$repo/scripts/review-queue/"{sync,install_macos}.py "$resources/review-queue/"
 
 # Ship only runtime files from the reviewed project. Preserve relative imports.
 mkdir -p "$runtime/packages/reference-ui/review" "$runtime/packages/paperclip"
@@ -52,9 +54,11 @@ for file in "$repo"/packages/paperclip/review*.mjs; do
 done
 test -f "$runtime/packages/reference-ui/review/server.mjs"
 bash "$repo/packages/push2/review-device/build.sh" "$bin/gridlith-push2-device"
+cp "$here/ChromeReview.js" "$here/Gridlith.icns" "$resources/"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+cp "$here/Gridlith.swift" "$scratch/main.swift"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos13.0 \
-  -module-cache-path "$scratch/modules" "$here/Gridlith.swift" -o "$app/Contents/MacOS/Gridlith"
+  -module-cache-path "$scratch/modules" "$scratch/main.swift" "$here/ReviewControls.swift" "$here/ChromeProfiles.swift" -o "$app/Contents/MacOS/Gridlith"
 codesign --force --sign - "$bin/gridlith-push2-device"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

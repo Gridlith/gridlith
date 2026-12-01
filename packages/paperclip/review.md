@@ -17,8 +17,28 @@ A first-class dependency takes precedence over a regular issue priority. Set the
 
 ## Open a project-wide queue
 
-Set `scope` to `project` and supply the company, project and viewer identifiers. Omit the issue and interaction identifiers. Existing single-issue profiles continue to use their registered issue. Project mode shows open issues across the selected project, including tasks that have no question. Each card opens its own Paperclip issue. A configured documentation URL opens the project's reference document. The project stays in the matrix when its queue is empty.
+Set `scope` to `project` and supply the company, project and viewer identifiers. Omit the issue and interaction identifiers. Existing single-issue profiles continue to use their registered issue. Project mode shows open issues across the selected project, including tasks that have no question. Each card keeps its own Paperclip issue link. For a PR imported by the review queue, the provider also supplies its canonical GitHub pull request URL as the primary destination. It recognizes the exact description format written by the importer, including the review marker. Other cards use the native issue link. A configured documentation URL opens the project's reference document. The project stays in the matrix when its queue is empty.
 
 A card keeps the issue ID as its identity. A question addressed to the viewer or an open issue explicitly assigned to that viewer requests attention. The issue revision tracks its title, description and status separately from the current interaction. The oldest eligible pending question addressed to the viewer supplies its choices. After that question is answered, the next eligible question can take its place on the same card. For a task without an eligible question, the card shows the issue description. A viewer with read-only membership can inspect cards. Confirming an answer requires an authorized operator and rechecks the issue, addressee, interaction revision and selected option. Answer receipts identify the interaction separately from the issue.
 
-The queue reads the project through authenticated issue-index pages ordered by ID. Each page must include Paperclip's pagination metadata. An incompatible server, restricted pagination, a failed read or a scope mismatch makes the snapshot unavailable. A successfully read `done` status supplies explicit completion evidence. Cancellation, removal from the list, a lost grant and an answered question do not establish issue completion. [Paperclip issue index and detail routes](https://github.com/paperclipai/paperclip/blob/629281b1e8a4bae014d682a99aa6cd790508414d/server/src/routes/issues.ts)
+The queue reads the project through authenticated issue pages that include descriptions ordered by ID. Each page must include Paperclip's pagination metadata. An incompatible server, restricted pagination, a failed read or a scope mismatch makes the snapshot unavailable. For imported PRs marked for tracking, the card remains open across local status changes until the importer verifies GitHub closure and clears its tracking marker. Other tasks use the provider's `done` status as completion evidence. Cancellation, removal from the list, a lost grant and an answered question do not establish issue completion. [Paperclip issue index and detail routes](https://github.com/paperclipai/paperclip/blob/629281b1e8a4bae014d682a99aa6cd790508414d/server/src/routes/issues.ts)
+
+### Operator delivery from the PR queue
+
+For an imported PR, **Ask agent** creates a Paperclip child issue, assigns it to the agent shown at confirmation, and puts the exact confirmed text in its description. The child links back to the imported issue, whose description contains the canonical GitHub PR URL. The parent issue retains its original assignment. If the parent is assigned to a user, the operator can designate a fallback agent for that project. The agent needs its own repository access to carry out GitHub work. Delivery records the instruction; GitHub determines whether the PR closed.
+
+On the Mac running Gridlith, store the following JSON in `~/Library/Application Support/Gridlith/operator-delivery.json`. Use a user-owned directory with mode 0700 and a user-owned regular file with mode 0600. Restart Gridlith after provisioning or rotating the profile. The first four fields must match the selected project. Supply a dedicated Paperclip board key for an operator, admin or owner with permission to read the PR issue and agent, create child issues, and assign the chosen agent in this project. Keep the key in this private local file.
+
+```json
+{
+  "origin": "http://127.0.0.1:3100",
+  "companyId": "company-id",
+  "projectId": "project-id",
+  "userId": "viewer-user-id",
+  "writerUserId": "operator-user-id",
+  "token": "<operator-board-key>",
+  "agentId": "designated-agent-id"
+}
+```
+
+**Post comment** uses the Mac user's active GitHub CLI login for github.com. Sign in with `gh auth login --hostname github.com` using an account with permission to comment on the chosen PR. Gridlith verifies the PR is open, posts the confirmed wording as a conversation comment, and checks the returned comment URL and body. Each confirmation is attempted once. After an ambiguous outcome, inspect the Paperclip child issues or GitHub PR conversation before composing another request.

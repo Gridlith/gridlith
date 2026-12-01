@@ -5,8 +5,9 @@ import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
   source,
-  { openLink, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+  { openLink, macControl, dispatchDraft, changed = () => {}, viewed = new Set(), onViewed = () => {} },
 ) {
+  let draftTarget, heldFrame, draft;
   let slots = [],
     projects = [],
     focusedProjectId = null,
@@ -54,10 +55,118 @@ export function createSession(
       onViewed(key);
     }
   }
-  function select(id) {
-    selectedId = id;
+  const deliveryStatus = new Map();
+  const delivered = new Map();
+  const deliveryKey = (item) => JSON.stringify([item.id, item.primaryUrl]);
+  const destinationOf = (item, mode) => (mode === 'agent' ? item.agentDestination || '' : item.primaryUrl);
+  const draftKey = (value) =>
+    createHash('sha256')
+      .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
+      .digest('hex');
+  function cancelRecording(clearDraft = false) {
+    if (draftTarget)
+      macControl({
+        record: { ...draftTarget, pressed: false, cancelled: true, ...(clearDraft && { clearDraft }) },
+      });
+    draftTarget = heldFrame = undefined;
+  }
+  function discardDraft() {
+    cancelRecording();
+    draft = undefined;
+  }
+  const canChangeDraftMode = () => !submitting && ['editing', 'failed'].includes(draft?.status);
+  function editDraft(item, text, mode = draft?.mode || 'agent') {
+    if (!item?.primaryUrl || typeof text !== 'string' || Buffer.byteLength(text) > 12288) return;
+    const destination = destinationOf(item, mode);
+    if (
+      draft?.text === text &&
+      draft.mode === mode &&
+      draft.destination === destination &&
+      draft.revision === item.revision
+    )
+      return;
+    const value = { id: item.id, revision: item.revision, url: item.primaryUrl, text, mode, destination };
+    const status = delivered.get(draftKey(value)) || 'editing';
+    draft = {
+      ...value,
+      status,
+      nonce: randomUUID(),
+      canConfirm: status === 'editing' && !!dispatchDraft && !!destination && !!text.trim(),
+    };
+    pending = null;
+  }
+  function updateDraft(input) {
+    if (
+      !draftTarget ||
+      input?.key !== draftTarget.key ||
+      input.id !== selectedId ||
+      input.url !== selected()?.primaryUrl ||
+      submitting ||
+      Date.now() >= freshUntil
+    )
+      return;
+    editDraft(selected(), input.text);
+    changed();
+  }
+  async function confirmDraft(event) {
+    if (!draft?.canConfirm || event.nonce !== draft.nonce) return;
+    const intent = draft;
+    submitting = true;
+    changed();
+    try {
+      await refresh();
+      const item = selected();
+      if (
+        !item ||
+        draft?.nonce !== intent.nonce ||
+        item.id !== intent.id ||
+        item.primaryUrl !== intent.url ||
+        item.revision !== intent.revision ||
+        destinationOf(item, intent.mode) !== intent.destination
+      ) {
+        notice = 'The task changed. Review the current destination and wording.';
+        return;
+      }
+      // From dispatch onward the displayed receipt belongs to this exact confirmed intent.
+      draft = { ...intent, status: 'sending', canConfirm: false };
+      changed();
+      let status, message;
+      try {
+        await dispatchDraft({ mode: intent.mode, item, text: intent.text, requestId: intent.nonce });
+        status = 'sent';
+        message = intent.mode === 'agent' ? 'Sent to agent' : 'Comment posted';
+      } catch (error) {
+        if (error?.code === 'DRAFT_NOT_SENT') {
+          status = 'failed';
+          message = 'Message was not sent. Check access or choose another destination, then confirm again.';
+        } else {
+          status = 'unknown';
+          message = 'Delivery unverified. Check the destination before sending another message.';
+        }
+      }
+      if (status !== 'failed') {
+        delivered.set(draftKey(intent), status);
+        deliveryStatus.set(deliveryKey(item), message);
+      }
+      if (draft?.nonce === intent.nonce) {
+        if (status === 'sent') cancelRecording(true);
+        draft = { ...intent, status, nonce: randomUUID(), canConfirm: status === 'failed' };
+        notice = message;
+      }
+    } finally {
+      submitting = false;
+      changed();
+    }
+  }
+  function resetQuestion() {
     pending = null;
     scroll = optionPage = 0;
+  }
+  function select(id) {
+    if (id === selectedId) return;
+    discardDraft();
+    selectedId = id;
+    resetQuestion();
   }
   const projectOf = (item) => item.projectId || 'questions';
   function groups() {
@@ -135,7 +244,10 @@ export function createSession(
         revision: item.revision,
         options: item.options,
         project: item.projectName || item.projectId || 'Questions',
-        canFocus: !!item.sourceUrl,
+        canFocus: !!(item.primaryUrl || item.sourceUrl),
+        canRecord: !!macControl && !!item.primaryUrl,
+        canDraft: !!item.primaryUrl,
+        deliveryStatus: deliveryStatus.get(deliveryKey(item)),
         canDocs: !!item.docsUrl,
       }));
     const key = JSON.stringify([
@@ -149,6 +261,8 @@ export function createSession(
       identity(selected()),
       optionPage,
       pending?.nonce,
+      draft?.nonce,
+      draft?.status,
       attentionOnly,
     ]);
     return {
@@ -162,6 +276,11 @@ export function createSession(
       pending,
       notice,
       receipt,
+      draft: draft && {
+        ...draft,
+        canConfirm: !submitting && draft.canConfirm,
+        canChangeMode: canChangeDraftMode(),
+      },
       bank,
       page,
       attentionOnly,
@@ -217,6 +336,18 @@ export function createSession(
         });
         slots = reconcileQueue(slots, active, done, Date.now());
         records = slots.filter((item) => !item.completing);
+        if (
+          (draftTarget && selected()?.primaryUrl !== draftTarget.url) ||
+          (draft && selected()?.primaryUrl !== draft.url)
+        )
+          discardDraft();
+        else if (
+          ['editing', 'failed'].includes(draft?.status) &&
+          (draft.revision !== selected().revision ||
+            draft.destination !== destinationOf(selected(), draft.mode))
+        ) {
+          editDraft(selected(), draft.text, draft.mode);
+        }
         const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
         for (const item of slots) {
           const id = projectOf(item);
@@ -232,8 +363,8 @@ export function createSession(
           .concat([...available.values()]);
         if (!projects.some((p) => p.id === focusedProjectId)) focusedProjectId = null;
         if (!loaded) select(records[0]?.id || null);
-        else if (selectedId && (!selected() || identity(selected()) !== before))
-          select(selected()?.id || null);
+        else if (selectedId && !selected()) select(null);
+        else if (identity(selected()) !== before) resetQuestion();
         if (followed) followSelection();
         animate();
         loaded = true;
@@ -259,7 +390,16 @@ export function createSession(
     });
     return refreshing;
   }
-  async function act(event) {
+  async function act(event, physical = false) {
+    // A key-up belongs to the original press even when a refresh changed the frame.
+    if (physical && event?.type === 'record' && event.pressed === false) {
+      if (draftTarget && heldFrame !== undefined && heldFrame === event.frameKey) {
+        heldFrame = undefined;
+        if (event.cancelled) cancelRecording();
+        else macControl({ record: { ...draftTarget, pressed: false } });
+      }
+      return;
+    }
     if (submitting || !event || event.frameKey !== frame().frameKey) return;
     if (Date.now() >= freshUntil) {
       await refresh();
@@ -280,7 +420,8 @@ export function createSession(
         if (delta) markViewed(item);
         const length =
           (item ? item.title.length + 2 + item.text.length : 0) +
-          (pending ? `\nSelected answer: ${pending.label}`.length : 0);
+          (pending ? pending.label.length + 18 : 0) +
+          (draft ? draft.url.length + draft.destination.length + draft.text.length + 128 : 0);
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
@@ -325,6 +466,7 @@ export function createSession(
         if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6) return;
         const opt = item?.options[optionPage * 6 + event.index];
         if (opt && pending?.optionId !== opt.id) {
+          discardDraft();
           markViewed(item);
           scroll = 0;
           pending = {
@@ -339,18 +481,50 @@ export function createSession(
         break;
       }
       case 'cancel':
+        discardDraft();
         scroll = 0;
         pending = null;
+        break;
+      case 'draftEdit':
+        if (!item?.primaryUrl || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
+          return;
+        cancelRecording();
+        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
+        if (!draft) scroll = 0;
+        editDraft(item, event.text);
+        break;
+      case 'draftMode':
+        if (!canChangeDraftMode() || !['agent', 'comment'].includes(event.mode)) return;
+        editDraft(item, draft.text, event.mode);
+        scroll = 0;
+        break;
+      case 'draftConfirm':
+        return confirmDraft(event);
+      case 'pageScroll':
+        if (item?.primaryUrl && macControl && Number.isInteger(event.delta) && event.delta) {
+          macControl({
+            pageScroll: { url: item.primaryUrl, delta: Math.max(-63, Math.min(63, event.delta)) },
+          });
+        }
+        return;
+      case 'record':
+        if (!physical || !macControl || !item?.primaryUrl || event.pressed !== true || heldFrame) return;
+        pending = null;
+        scroll = 0;
+        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
+        draftTarget ??= { id: item.id, url: item.primaryUrl, key: randomUUID() };
+        heldFrame = event.frameKey;
+        macControl({ record: { ...draftTarget, pressed: true } });
         break;
       case 'focus':
       case 'docs':
         if (item) {
           await openLink(item, event.type);
-          if (event.type === 'focus' && item.sourceUrl) markViewed(item);
+          if (event.type === 'focus' && (item.primaryUrl || item.sourceUrl)) markViewed(item);
         }
         break;
       case 'confirm': {
-        if (!item || !pending || event.nonce !== pending.nonce) return;
+        if (draft || draftTarget || !item || !pending || event.nonce !== pending.nonce) return;
         const fingerprint = identity(item);
         const intent = { ...pending, title: item.title, fingerprint };
         submitting = true;
@@ -391,5 +565,5 @@ export function createSession(
     }
     changed();
   }
-  return { frame, refresh, act };
+  return { frame, refresh, act, updateDraft, cancelRecording };
 }
