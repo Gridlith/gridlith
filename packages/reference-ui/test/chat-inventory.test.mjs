@@ -480,3 +480,40 @@ test('a view toggle preserves an enrolled thread draft and the original physical
   await session.act({ type: 'record', pressed: false, frameKey }, true);
   assert.deepEqual(commands[1].record, { ...commands[0].record, pressed: false });
 });
+
+test('enrolled chat re-arms unread on a new attention episode with identical text', async () => {
+  const viewed = new Set(),
+    cleared = [];
+  let status = 'blocked';
+  const src = {
+    list: async () => [
+      {
+        id: 'example',
+        projectId: 'p',
+        sourceKind: 'codex-thread',
+        title: 'Chat',
+        text: 'Same request',
+        revision: 'same',
+        status,
+        needsAttention: status === 'blocked',
+        options: [],
+      },
+    ],
+  };
+  const session = createSession(src, { viewed, onAttentionCleared: (key) => cleared.push(key) });
+  await session.refresh();
+  assert.equal(session.frame().cells[0].unread, true);
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey });
+  assert.equal(session.frame().cells[0].unread, false);
+  for (const state of ['stale', 'blocked']) {
+    status = state;
+    await session.refresh();
+    assert.equal(session.frame().cells[0].unread, false);
+  }
+  status = 'running';
+  await session.refresh();
+  assert.equal(cleared.length, 1);
+  status = 'blocked';
+  await session.refresh();
+  assert.equal(session.frame().cells[0].unread, true);
+});
