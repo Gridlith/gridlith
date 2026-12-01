@@ -23,6 +23,11 @@ export function createSession(
     scroll = 0,
     optionPage = 0,
     attentionOnly = false;
+  let activeChatsOnly = true,
+    chatViewRevision = 0,
+    retainedIdleId = null,
+    activeChatCount = 0,
+    chatgptActivityUnavailable = true;
   let loaded = false;
   let notice = 'Loading questions…',
     freshUntil = 0,
@@ -247,21 +252,32 @@ export function createSession(
   function select(id) {
     if (id === selectedId) return;
     discardDraft();
+    retainedIdleId = null;
     selectedId = id;
     resetQuestion();
   }
   const projectOf = (item) => item.projectId || 'questions';
-  function groups() {
+  const isActiveChat = (item) =>
+    (item?.sourceKind === 'chat-inventory' || directThread(item)) &&
+    (item.status === 'running' || needsAttention(item));
+  const inChatView = (item) =>
+    !activeChatsOnly ||
+    item.sourceKind !== 'chat-inventory' ||
+    isActiveChat(item) ||
+    item.id === retainedIdleId;
+  function groups(focus = focusedProjectId) {
     const rows = new Map();
     for (const project of projects) {
-      if (!focusedProjectId || project.id === focusedProjectId)
-        rows.set(project.id, { ...project, tasks: [] });
+      if (!focus || project.id === focus) rows.set(project.id, { ...project, tasks: [] });
     }
     for (const item of slots) {
-      if (!attentionOnly || needsAttention(item) || item.completing)
+      if (inChatView(item) && (!attentionOnly || needsAttention(item) || item.completing))
         rows.get(projectOf(item))?.tasks.push(item);
     }
-    return [...rows.values()];
+    return [...rows.values()].filter((row) => !row.inventoryGroup || row.tasks.length);
+  }
+  function restoreProjectView() {
+    if (focusedProjectId && !groups().length) focusedProjectId = null;
   }
   function followSelection() {
     const rows = groups();
@@ -352,6 +368,7 @@ export function createSession(
       draft?.nonce,
       draft?.status,
       attentionOnly,
+      chatViewRevision,
     ]);
     return {
       ...grid,
@@ -372,6 +389,9 @@ export function createSession(
       bank,
       page,
       attentionOnly,
+      activeChatsOnly,
+      activeChatCount,
+      chatgptActivityUnavailable,
       submitting,
       frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
     };
@@ -383,6 +403,8 @@ export function createSession(
     projects = [];
     records = [];
     loaded = false;
+    activeChatCount = 0;
+    chatgptActivityUnavailable = true;
     select(null);
     receipt = null;
     freshUntil = 0;
@@ -414,6 +436,7 @@ export function createSession(
           }
         }
         const before = identity(selected());
+        const wasActiveChat = isActiveChat(selected());
         const done = new Set(snapshot.completedIds || []);
         const active = latest.filter((item) => {
           if (item.status === 'done') done.add(item.id);
@@ -424,6 +447,17 @@ export function createSession(
         });
         slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
         records = slots.filter((item) => !item.completing);
+        activeChatCount = records.reduce((count, item) => count + Number(isActiveChat(item)), 0);
+        chatgptActivityUnavailable = snapshot.chatgptActivityUnavailable !== false;
+        const current = selected();
+        if (
+          activeChatsOnly &&
+          current?.sourceKind === 'chat-inventory' &&
+          current.status === 'idle' &&
+          (wasActiveChat || current.id === retainedIdleId)
+        )
+          retainedIdleId = current.id;
+        else retainedIdleId = null;
         for (const item of records) reconcileThreadReceipt(item);
         if (
           (draftTarget && draftTargetUrl(selected()) !== draftTarget.url) ||
@@ -440,7 +474,12 @@ export function createSession(
         const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
         for (const item of slots) {
           const id = projectOf(item);
-          if (!available.has(id)) available.set(id, { id, name: item.projectName || id });
+          if (!available.has(id))
+            available.set(id, {
+              id,
+              name: item.projectName || id,
+              inventoryGroup: item.sourceKind === 'chat-inventory',
+            });
         }
         projects = projects
           .filter((p) => available.has(p.id))
@@ -450,9 +489,9 @@ export function createSession(
             return current;
           })
           .concat([...available.values()]);
-        if (!projects.some((p) => p.id === focusedProjectId)) focusedProjectId = null;
-        if (!loaded) select(records[0]?.id || null);
-        else if (selectedId && !selected()) select(null);
+        restoreProjectView();
+        if (!loaded) select(records.find(inChatView)?.id || null);
+        else if (selectedId && (!current || !inChatView(current))) select(null);
         else if (identity(selected()) !== before) resetQuestion();
         if (followed) followSelection();
         animate();
@@ -523,6 +562,15 @@ export function createSession(
         if (selected()) followSelection();
         break;
       }
+      case 'toggleChatView':
+        activeChatsOnly = !activeChatsOnly;
+        chatViewRevision++;
+        retainedIdleId = null;
+        if (item && !inChatView(item)) select(null);
+        restoreProjectView();
+        if (selected()) followSelection();
+        else bank = page = 0;
+        break;
       case 'attention':
         attentionOnly = !attentionOnly;
         select(null);

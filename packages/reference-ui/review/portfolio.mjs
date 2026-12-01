@@ -245,6 +245,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
       if (e.docs) links.set(e.id, e.docs);
       completedIds.push(...(snapshot.completedIds || []));
     }
+    let chatgptActivityUnavailable = true;
     // Read-only inventory never registers a provider mutation route.
     try {
       const chats = inventorySnapshot(
@@ -255,6 +256,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
       for (const project of chats.projects) projects.push(project);
       const pinnedPositions = new Map(items.map((item, index) => [item.id, index]));
       const observations = await applyCodexActivity(chats.items.concat(chats.pinnedItems), observeCodex);
+      chatgptActivityUnavailable = chats.chatgptActivityUnavailable;
       for (const chat of observations) {
         const position = pinnedPositions.get(chat.id);
         if (position === undefined) {
@@ -280,7 +282,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
     }
     routes = next;
     documents = links;
-    return { items, completedIds, projects };
+    return { items, completedIds, projects, chatgptActivityUnavailable };
   }
   function route(id) {
     const src = routes.get(id);

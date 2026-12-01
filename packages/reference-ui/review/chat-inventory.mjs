@@ -124,7 +124,7 @@ export function orderInventorySlots(slots) {
 }
 
 export function inventorySnapshot(inventory, pinned, registeredThreads, now = Date.now()) {
-  if (!inventory) return { items: [], projects: [], pinnedItems: [] };
+  if (!inventory) return { items: [], projects: [], pinnedItems: [], chatgptActivityUnavailable: true };
   const observed = timestamp(inventory.observedAt);
   const fresh = observed <= now + 60000 && now - observed <= freshness;
   requireValue(Array.isArray(inventory.chats) && Array.isArray(inventory.bindings));
@@ -184,9 +184,16 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
       projectName = pinnedNames.get(projectId) || chat.nativeProject.name;
     }
     if (!pinnedNames.has(projectId) && (binding || !projects.has(projectId)))
-      projects.set(projectId, { id: projectId, name: projectName });
+      projects.set(projectId, { id: projectId, name: projectName, inventoryGroup: true });
     items.push({ ...item, projectId, projectName, sourceUrl: inventoryChatUrl(item) });
   }
   for (const item of items) item.projectName = projects.get(item.projectId)?.name || item.projectName;
-  return { projects: [...projects.values()], items, pinnedItems };
+  const gptChats = items.filter((item) => item.inventorySource === 'chatgpt');
+  return {
+    projects: [...projects.values()],
+    items,
+    pinnedItems,
+    chatgptActivityUnavailable:
+      !fresh || (gptChats.length > 0 && gptChats.every((item) => item.status === 'stale')),
+  };
 }

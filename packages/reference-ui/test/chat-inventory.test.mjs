@@ -142,6 +142,7 @@ test('all inventory banks are selectable, retain identity on regrouping and expo
   });
   await session.refresh();
   const act = (type, detail = {}) => session.act({ type, ...detail, frameKey: session.frame().frameKey });
+  await act('toggleChatView');
   assert.deepEqual(
     session.frame().rows.map((r) => r.name),
     ['Pull requests', 'Pinned', 'Other chats'],
@@ -190,6 +191,7 @@ test('vertical pages include every project and keep a selected chat when the col
   );
   await session.refresh();
   const act = (type, fields) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
+  await act('toggleChatView');
   assert.equal(session.frame().pages, 5);
   for (let i = 0; i < 4; i++) await act('page', { delta: 1 });
   await act('pad', { row: 2, column: 0 });
@@ -208,6 +210,9 @@ test('thousands of catchall chats stay accessible while only the visible bank an
   data.observedAt = new Date().toISOString();
   const session = createSession({ listSnapshot: async () => inventorySnapshot(data, [], []) }, {});
   await session.refresh();
+  assert.equal(session.frame().selectedId, null);
+  await session.act({ type: 'toggleChatView', frameKey: session.frame().frameKey });
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey });
   assert.equal(session.frame().banks, 361);
   for (let i = 0; i < 360; i++) {
     await session.act({ type: 'bank', delta: 1, frameKey: session.frame().frameKey });
@@ -278,6 +283,7 @@ test('rank and recency move inventory within a mixed row without retargeting an 
     {},
   );
   await session.refresh();
+  await session.act({ type: 'toggleChatView', frameKey: session.frame().frameKey });
   const ids = () => session.frame().cells.map((c) => c.id);
   const expected = [3, 2, 1, 4, 5].map((n) => `codex:${uuid(n)}`);
   assert.deepEqual(ids(), ['second PR', 'first PR', ...expected]);
@@ -335,4 +341,140 @@ test('fresh inventory fills a pinned chat activity gap without replacing its dir
   nativeStatus = 'stale';
   data.observedAt = time;
   assert.equal((await source.listSnapshot()).items[0].status, 'stale');
+});
+
+test('ChatGPT activity health distinguishes a fresh empty or idle feed from missing, stale and unobservable activity', () => {
+  const report = (data, t = now) => inventorySnapshot(data, [], [], t).chatgptActivityUnavailable;
+  assert.equal(report(null), true);
+  assert.equal(report(inventory([])), false);
+  assert.equal(report(inventory([chat(1, { source: 'chatgpt', state: 'idle' })])), false);
+  assert.equal(report(inventory([chat(1, { source: 'chatgpt', state: 'stale' })])), true);
+  assert.equal(
+    report(
+      inventory([
+        chat(1, { source: 'chatgpt', state: 'stale' }),
+        chat(2, { source: 'chatgpt', state: 'working' }),
+      ]),
+    ),
+    false,
+  );
+  assert.equal(report(inventory([]), now + 16 * 60000), true);
+});
+
+test('Active keeps enrolled rows, counts real activity and retains a selected chat as it becomes idle', async () => {
+  const data = inventory([
+    chat(1, { state: 'working' }),
+    chat(2, { source: 'chatgpt', state: 'stale', nativeProject: { id: 'quiet', name: 'Quiet' } }),
+  ]);
+  const pinned = [
+    { id: 'prs', name: 'PR reviews' },
+    { id: 'pinned', name: 'Pinned' },
+  ];
+  const thread = {
+    id: 'direct',
+    sourceKind: 'codex-thread',
+    projectId: 'pinned',
+    title: 'Pinned',
+    text: '',
+    revision: 'v1',
+    status: 'running',
+    options: [],
+  };
+  const session = createSession(
+    {
+      listSnapshot: async () => {
+        const chats = inventorySnapshot(data, pinned, [], now);
+        return { ...chats, projects: [...pinned, ...chats.projects], items: [thread, ...chats.items] };
+      },
+    },
+    {},
+  );
+  const act = (type, fields = {}) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
+  await session.refresh();
+  assert.equal(session.frame().activeChatsOnly, true);
+  assert.equal(session.frame().activeChatCount, 2);
+  assert.equal(session.frame().chatgptActivityUnavailable, true);
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.name),
+    ['PR reviews', 'Pinned', 'Other chats'],
+  );
+  await act('pad', { row: 2, column: 0 });
+  const selected = session.frame().selectedId;
+  data.chats[0].state = 'idle';
+  await session.refresh();
+  await session.refresh();
+  assert.equal(session.frame().selectedId, selected);
+  assert.ok(session.frame().cells.some((c) => c.id === selected));
+  assert.equal(session.frame().activeChatCount, 1);
+  await act('pad', { row: 1, column: 0 });
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.name),
+    ['PR reviews', 'Pinned'],
+  );
+  const previous = { type: 'toggleChatView', frameKey: session.frame().frameKey };
+  await session.act(previous);
+  assert.equal(session.frame().activeChatsOnly, false);
+  await session.act(previous);
+  assert.equal(session.frame().activeChatsOnly, false);
+  await act('pad', { row: 2, column: 0 });
+  assert.equal(session.frame().selectedId, selected);
+  await act('toggleChatView');
+  assert.equal(session.frame().selectedId, null);
+  assert.equal(session.frame().activeChatsOnly, true);
+  await act('project', { row: 0 });
+  await session.act(previous);
+  assert.equal(session.frame().activeChatsOnly, true);
+});
+
+test('hiding an idle-only focused group returns to the project matrix', async () => {
+  const data = inventory([chat(1)]);
+  const session = createSession(
+    {
+      listSnapshot: async () => {
+        const snapshot = inventorySnapshot(data, [], [], now);
+        return { ...snapshot, projects: [{ id: 'main', name: 'Pull requests' }, ...snapshot.projects] };
+      },
+    },
+    {},
+  );
+  const act = (type, fields = {}) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
+  await session.refresh();
+  assert.equal(session.frame().selectedId, null);
+  await act('toggleChatView');
+  await act('project', { row: 1 });
+  assert.equal(session.frame().rows[0].name, 'Other chats');
+  await act('toggleChatView');
+  assert.equal(session.frame().focusedProjectId, null);
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.name),
+    ['Pull requests'],
+  );
+});
+
+test('a view toggle preserves an enrolled thread draft and the original physical Record release', async () => {
+  const id = uuid(0);
+  const item = {
+    id: `codex:${id}`,
+    threadId: id,
+    projectId: 'p',
+    sourceKind: 'codex-thread',
+    sourceUrl: `codex://threads/${id}`,
+    threadDestination: 'Enrolled',
+    revision: '1',
+    title: 'Chat',
+    text: '',
+    options: [],
+    status: 'idle',
+  };
+  const commands = [];
+  const session = createSession({ list: async () => [item] }, { macControl: (c) => commands.push(c) });
+  await session.refresh();
+  const frameKey = session.frame().frameKey;
+  await session.act({ type: 'record', pressed: true, frameKey }, true);
+  session.updateDraft({ ...commands[0].record, text: 'Keep this draft' });
+  const nonce = session.frame().draft.nonce;
+  await session.act({ type: 'toggleChatView', frameKey: session.frame().frameKey }, true);
+  assert.equal(session.frame().draft.nonce, nonce);
+  await session.act({ type: 'record', pressed: false, frameKey }, true);
+  assert.deepEqual(commands[1].record, { ...commands[0].record, pressed: false });
 });
