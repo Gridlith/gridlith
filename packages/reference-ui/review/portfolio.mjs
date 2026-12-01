@@ -253,7 +253,28 @@ export function createPortfolio(config, { store, createProject, createThread, ob
         settings.threads,
       );
       for (const project of chats.projects) projects.push(project);
-      for (const chat of await applyCodexActivity(chats.items, observeCodex)) items.push(chat);
+      const pinnedPositions = new Map(items.map((item, index) => [item.id, index]));
+      const observations = await applyCodexActivity(chats.items.concat(chats.pinnedItems), observeCodex);
+      for (const chat of observations) {
+        const position = pinnedPositions.get(chat.id);
+        if (position === undefined) {
+          if (chat.projectId) items.push(chat);
+          continue;
+        }
+        const original = items[position];
+        if (
+          original.sourceKind === 'codex-thread' &&
+          original.status === 'stale' &&
+          chat.status !== 'stale'
+        ) {
+          items[position] = {
+            ...original,
+            status: chat.status,
+            priority: chat.priority,
+            needsAttention: chat.needsAttention,
+          };
+        }
+      }
     } catch {
       // Unavailable or invalid inventory leaves the authorized project sources usable.
     }

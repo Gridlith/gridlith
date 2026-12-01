@@ -8,6 +8,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const scopeKeys = ['origin', 'companyId', 'projectId', 'userId'];
 const maxBytes = 32 * 1024 * 1024;
 const freshness = 15 * 60 * 1000;
+const priorityOrder = { blocked: 0, running: 1, idle: 2, stale: 3 };
 const statuses = { working: 'running', idle: 'idle', attention: 'blocked', stale: 'stale' };
 function requireValue(value) {
   if (!value) throw Error('Invalid chat inventory.');
@@ -111,8 +112,19 @@ export async function applyCodexActivity(items, observe, now = Date.now) {
   });
 }
 
+export function orderInventorySlots(slots) {
+  if (!slots.some((slot) => slot.sourceKind === 'chat-inventory')) return slots;
+  // Stable sort retains provider order, including witnessed closure animations.
+  return slots.sort((a, b) => {
+    const aChat = a.sourceKind === 'chat-inventory',
+      bChat = b.sourceKind === 'chat-inventory';
+    if (!aChat || !bChat) return Number(aChat) - Number(bChat);
+    return priorityOrder[a.status] - priorityOrder[b.status] || b.updatedMs - a.updatedMs;
+  });
+}
+
 export function inventorySnapshot(inventory, pinned, registeredThreads, now = Date.now()) {
-  if (!inventory) return { items: [], projects: [] };
+  if (!inventory) return { items: [], projects: [], pinnedItems: [] };
   const observed = timestamp(inventory.observedAt);
   const fresh = observed <= now + 60000 && now - observed <= freshness;
   requireValue(Array.isArray(inventory.chats) && Array.isArray(inventory.bindings));
@@ -128,14 +140,29 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
   const known = new Set(registeredThreads.map((thread) => `codex:${thread.threadId}`));
   const projects = new Map(),
     seen = new Set(),
-    items = [];
+    items = [],
+    pinnedItems = [];
   for (const chat of inventory.chats) {
     const id = sourceKey(chat);
     requireValue(!seen.has(id));
     seen.add(id);
-    if (known.has(id)) continue;
     requireValue(label(chat.title, 1024) && Object.hasOwn(statuses, chat.state));
-    timestamp(chat.updatedAt);
+    const base = {
+      id,
+      chatId: chat.id,
+      sourceKind: 'chat-inventory',
+      inventorySource: chat.source,
+      title: chat.title,
+      updatedAt: chat.updatedAt,
+      updatedMs: timestamp(chat.updatedAt),
+      priority: chat.priority === 'high' ? 'high' : 'regular',
+      options: [],
+    };
+    const item = withActivity(base, fresh ? chat.state : 'stale');
+    if (known.has(id)) {
+      pinnedItems.push(item);
+      continue;
+    }
     const binding = bindings.get(id);
     let projectId = groupKey('other'),
       projectName = 'Other chats';
@@ -151,25 +178,15 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
         : pinnedNames.get(projectId) || project.name;
     } else if (chat.nativeProject) {
       checkGroup(chat.nativeProject);
-      projectId = groupKey('native', chat.source, chat.nativeProject.id);
-      projectName = chat.nativeProject.name;
+      projectId = pinnedNames.has(chat.nativeProject.id)
+        ? chat.nativeProject.id
+        : groupKey('project', chat.nativeProject.id);
+      projectName = pinnedNames.get(projectId) || chat.nativeProject.name;
     }
-    if (!pinnedNames.has(projectId)) projects.set(projectId, { id: projectId, name: projectName });
-    const state = fresh ? chat.state : 'stale';
-    const item = {
-      id,
-      chatId: chat.id,
-      inventorySource: chat.source,
-      sourceKind: 'chat-inventory',
-      projectId,
-      projectName,
-      title: chat.title,
-      updatedAt: chat.updatedAt,
-      priority: chat.priority === 'high' ? 'high' : 'regular',
-      options: [],
-    };
-    item.sourceUrl = inventoryChatUrl(item);
-    items.push(withActivity(item, state));
+    if (!pinnedNames.has(projectId) && (binding || !projects.has(projectId)))
+      projects.set(projectId, { id: projectId, name: projectName });
+    items.push({ ...item, projectId, projectName, sourceUrl: inventoryChatUrl(item) });
   }
-  return { projects: [...projects.values()], items };
+  for (const item of items) item.projectName = projects.get(item.projectId)?.name || item.projectName;
+  return { projects: [...projects.values()], items, pinnedItems };
 }
