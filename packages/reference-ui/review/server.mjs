@@ -55,16 +55,33 @@ const session = createSession(source, {
     );
   },
 });
+let controlStatus, statusTimer;
+function currentFrame() {
+  const frame = session.frame();
+  if (controlStatus?.id === frame.selectedId && controlStatus) frame.handsfreeStatus = controlStatus.message;
+  return frame;
+}
 if (nativeControls) {
   createInterface({ input: process.stdin }).on('line', (line) => {
     if (line.length > 98304) return;
     try {
-      session.updateDraft(JSON.parse(line).draft);
+      const input = JSON.parse(line);
+      const message = input.handsfreeStatus?.message;
+      if (typeof message === 'string' && message.length > 0 && message.length <= 512) {
+        clearTimeout(statusTimer);
+        controlStatus = { id: session.frame().selectedId, message };
+        broadcast();
+        statusTimer = setTimeout(() => {
+          controlStatus = undefined;
+          broadcast();
+        }, 10000);
+        statusTimer.unref();
+      } else if (input.draft) session.updateDraft(input.draft);
     } catch {}
   });
 }
 function broadcast() {
-  const frame = session.frame();
+  const frame = currentFrame();
   const data = JSON.stringify(frame);
   for (const client of clients) {
     if (client.writableLength > 262144) client.destroy();
@@ -199,7 +216,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       clients.add(res);
-      res.write(`data: ${JSON.stringify(session.frame())}\n\n`);
+      res.write(`data: ${JSON.stringify(currentFrame())}\n\n`);
       const expiry = setTimeout(() => res.end(), credentials.get(key) - Date.now());
       res.on('close', () => {
         clearTimeout(expiry);
@@ -236,6 +253,7 @@ function stop() {
   closing = true;
   session.cancelRecording();
   clearInterval(refresh);
+  clearTimeout(statusTimer);
   clearTimeout(restart);
   device?.stdin.end();
   for (const client of clients) client.end();

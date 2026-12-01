@@ -37,7 +37,7 @@ function render(frame) {
   state = frame;
   lastRender = key;
   const { cells, items, pending, receipt } = state;
-  $('connection').textContent = state.notice;
+  $('connection').textContent = state.handsfreeStatus || state.notice;
   const controls = $('controls');
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),

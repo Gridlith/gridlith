@@ -92,6 +92,9 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         [text appendAttributedString:textStyle(recorded,17,NO,.94)];
     }
     if (notice.length) [text appendAttributedString:textStyle([@"\n" stringByAppendingString:notice],17,NO,.94)];
+    NSString *feedback = stringField(frame[@"handsfreeStatus"]);
+    if (feedback.length)
+        [text insertAttributedString:textStyle([feedback stringByAppendingString:@"\n"],17,YES,1) atIndex:0];
     NSArray *lines = wrappedLines(text);
     const NSInteger visibleRows = 6;
     *maxScroll = MAX(0,(NSInteger)lines.count-visibleRows);
