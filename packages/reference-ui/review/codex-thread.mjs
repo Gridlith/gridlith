@@ -266,13 +266,11 @@ export function createCodexThreadSource(
   const destination = `${title} · Codex chat ${threadId}`;
   return {
     async listSnapshot() {
-      let owner,
-        text,
-        status = 'unavailable';
+      let owner, text, activity;
       try {
         owner = await connect();
         const thread = await threadInfo(owner.rpc, threadId);
-        status = thread.status?.type ?? 'unavailable';
+        activity = codexActivityState(thread.status);
         text = await latestText(owner.rpc, threadId).catch(() => null);
       } catch {
       } finally {
@@ -300,7 +298,8 @@ export function createCodexThreadSource(
         agentDestination: destination,
         options: [],
         text,
-        status: status === 'active' ? 'running' : status === 'idle' ? 'idle' : 'stale',
+        status: { working: 'running', idle: 'idle', attention: 'blocked' }[activity] || 'stale',
+        needsAttention: activity === 'attention',
         revision: createHash('sha256')
           .update(JSON.stringify([threadId, title, text]))
           .digest('hex'),
