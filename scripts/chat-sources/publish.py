@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -19,6 +20,31 @@ def private_json(path):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("Expected an owner-only metadata file")
         return json.load(handle)
+
+
+def group_metadata(value):
+    return {key: value[key] for key in ("id", "name")}
+
+
+def chat_metadata(chat, fresh):
+    row = {key: chat[key] for key in ("id", "source", "title", "updatedAt", "state")}
+    if not fresh:
+        row["state"] = "stale"
+    if chat.get("priority") in ("regular", "high"):
+        row["priority"] = chat["priority"]
+    for key in ("nativeProject", "nativeWorkstream"):
+        if key in chat:
+            row[key] = group_metadata(chat[key])
+    if row["source"] == "claude-desktop":
+        chat_id = row["id"]
+        route = None
+        if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", chat_id):
+            route = "chat"
+        elif re.fullmatch(r"cse_[a-zA-Z0-9]+", chat_id):
+            route = "cowork"
+        if route and chat.get("url") == f"https://claude.ai/{route}/{chat_id}":
+            row["url"] = chat["url"]
+    return row
 
 
 def publish(directory, fragments):
@@ -40,11 +66,14 @@ def publish(directory, fragments):
             if chat["source"] != source or not chat["id"] or chat["id"] in ids:
                 raise ValueError("Unexpected or duplicate source identity")
             ids.add(chat["id"])
-            chats.append(chat if fresh else {**chat, "state": "stale"})
+            chats.append(chat_metadata(chat, fresh))
         for binding in snapshot["bindings"]:
             if binding["source"] != source or binding["id"] not in ids:
                 raise ValueError("Unknown binding identity")
-            bindings.append(binding)
+            entry = {"source": source, "id": binding["id"], "project": group_metadata(binding["project"])}
+            if "workstream" in binding:
+                entry["workstream"] = group_metadata(binding["workstream"])
+            bindings.append(entry)
     output = {"version": 1, "scope": scope, "observedAt": now.isoformat(), "chats": chats, "bindings": bindings}
     scripts = Path(__file__).resolve().parent
     bundled_node = scripts.parent / "bin/node"

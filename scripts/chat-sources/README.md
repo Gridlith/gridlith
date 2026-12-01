@@ -2,7 +2,7 @@
 
 Use metadata snapshots for the same local portfolio. Each snapshot contains the source chat IDs, display titles, last activity timestamps and available project or workstream information. The Claude Desktop snapshot can be prepared from the signed-in app’s Chats and tasks view. Preserve the conversation or Cowork link from the list and use the displayed activity time. Mark activity stale when the source has no current status.
 
-Run the publisher with all three snapshots whenever you refresh these sources. An empty snapshot clears its source. The publisher verifies that the snapshots belong to the current portfolio and replaces the local inventory atomically. Snapshots and the Gridlith directory must be private to the current account.
+Run the publisher with all three snapshots whenever you refresh these sources. An empty snapshot clears its source. The publisher verifies that the snapshots belong to the current portfolio and replaces the local inventory atomically. Publication copies the supported chat and grouping metadata fields. Additional fields such as previews, file paths and transcript payloads are discarded. Snapshots and the Gridlith directory must be private to the current account.
 
 ```sh
 python3 scripts/chat-sources/publish.py \
