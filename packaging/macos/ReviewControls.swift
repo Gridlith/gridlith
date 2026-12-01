@@ -161,6 +161,7 @@ final class ReviewBrowser {
                 self.report("No verified matching Chrome tab closed. Press Focus to select the destination.")
                 return
             }
+            self.focusedTabs.removeValue(forKey: url)
             if self.current?.url == url { self.invalidate() }
             self.report("Closed the matching Chrome tab.")
         }
