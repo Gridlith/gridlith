@@ -164,6 +164,13 @@ private func verifyReviewControls() throws {
     func record(_ pressed: Bool, _ key: String = "generation", cancelled: Bool = false) {
         composer.record(id: "issue", review: review, url: raw, key: key, pressed: pressed, cancelled: cancelled)
     }
+    func waitForHold() {
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while keys.last != true && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        precondition(keys.last == true, "Timed out waiting for the Record hold event")
+    }
     record(true); precondition(keys.isEmpty && messages == ["Permission required"])
     let notification = Notification(name: NSText.didChangeNotification)
     composer.field.string = #"a quoted draft " & <script>"#
@@ -176,13 +183,13 @@ private func verifyReviewControls() throws {
     precondition(keys == [true])
     record(true); record(false); precondition(keys == [true,false])
     record(true)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+    waitForHold()
     record(false); precondition(keys == [true,false,true,false])
     precondition(messages.contains(where: { $0.contains("Record held") }) && messages.last?.contains("Record released") == true)
     var discarded = false
     composer.discardRecording = { discarded = true }
     record(true)
-    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+    waitForHold()
     composer.editorFocused = { _,_ in false }
     composer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
     precondition(discarded && keys.suffix(2) == [true, false])
