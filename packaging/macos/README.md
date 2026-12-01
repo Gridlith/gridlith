@@ -60,7 +60,7 @@ On a thread pad, **Focus** opens that exact conversation in the Codex desktop ap
 
 ### Grouped desktop chats
 
-The local portfolio can load a complete, owner-only desktop chat inventory. Each unarchived chat has a stable pad. An explicit project or workstream binding takes precedence over its native project. Unassigned conversations share **Other chats**. The real PR project and any enrolled reply-enabled chats keep their rows. Running work breathes blue every three seconds. Idle chats are green, attention is red and stale observations are gray. The web view respects reduced-motion settings.
+The local portfolio can load a complete, owner-only desktop chat inventory. Each unarchived chat has a stable pad. An explicit project or workstream binding takes precedence over its native project. Unassigned conversations share **Other chats**. The real PR project and any enrolled reply-enabled chats keep their rows. Running work uses the Push’s native two-second blue pulse. The web matrix uses a three-second blue sine wave. Idle chats are green, attention is red and stale observations are gray. The web view respects reduced-motion settings.
 
 Both surfaces start in **Active chats**. Imported chats appear when an agent is working or waiting for you. The PR queue and enrolled conversation rows stay pinned. A selected active chat stays under your hand if it becomes idle while you read it. Press the third button from the left above the Push display, or the chat-view toggle on the matrix, to switch both surfaces to **All chats**. Press again to return to Active. **ChatGPT activity unavailable** means the desktop feed cannot currently establish which ChatGPT chats are active.
 
