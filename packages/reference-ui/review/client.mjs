@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showRowManager } from './portfolio-client.mjs';
+
 const $ = (id) => document.getElementById(id);
 let state,
   lastRender,
@@ -86,6 +88,7 @@ function render(frame) {
   if (key === lastRender) return;
   const focused = document.activeElement?.dataset.action;
   state = frame;
+  showRowManager(frame.canManageRows);
   lastRender = key;
   const { cells, items, pending, receipt } = state;
   $('connection').textContent = state.handsfreeStatus || state.notice;

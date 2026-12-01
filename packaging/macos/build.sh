@@ -52,6 +52,11 @@ done
 for file in "$repo"/packages/paperclip/review*.mjs; do
   case "$file" in *.test.mjs) ;; *) cp "$file" "$runtime/packages/paperclip/" ;; esac
 done
+# Ship the pinned WebSocket client for a locally registered Codex app server.
+ws="$repo/packages/reference-ui/node_modules/ws"
+mkdir -p "$runtime/node_modules/ws"
+cp -R "$ws/lib" "$ws/index.js" "$ws/wrapper.mjs" "$ws/package.json" "$ws/LICENSE" "$runtime/node_modules/ws/"
+cp "$ws/LICENSE" "$resources/licenses/ws-LICENSE"
 test -f "$runtime/packages/reference-ui/review/server.mjs"
 bash "$repo/packages/push2/review-device/build.sh" "$bin/gridlith-push2-device"
 cp "$here/ChromeReview.js" "$here/Gridlith.icns" "$resources/"

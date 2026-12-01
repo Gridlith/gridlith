@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const keys = ['origin', 'companyId', 'projectId', 'userId'];
+const projectId = /^[a-z\d][a-z\d_-]{0,127}$/i;
+const threadId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/;
+function requireValue(ok) {
+  if (!ok) throw Error('Invalid project registration.');
+}
+function docs(value, approved) {
+  if (!value) return undefined;
+  const url = new URL(value);
+  requireValue(
+    !url.username &&
+      !url.password &&
+      url.protocol === 'https:' &&
+      approved.includes(url.href) &&
+      /^\/d\/[\w-]+\/?$/.test(url.pathname),
+  );
+  return url.href;
+}
+export function portfolioStore(config, dir = join(homedir(), 'Library', 'Application Support', 'Gridlith')) {
+  const path = join(dir, 'portfolio.json');
+  const defaultDocuments = config.docsUrl ? [config.docsUrl] : [];
+  async function registrations() {
+    const scope = Object.fromEntries(keys.map((k) => [k, config[k]]));
+    let file;
+    try {
+      const info = await lstat(dir);
+      requireValue(info.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077));
+      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = await file.stat();
+      requireValue(
+        stat.isFile() && stat.uid === process.getuid() && !(stat.mode & 0o077) && stat.size <= 65536,
+      );
+      const data = JSON.parse(await file.readFile('utf8'));
+      if (!keys.every((k) => data[k] === scope[k]))
+        return { ...scope, projects: [], threads: [], otherScope: true };
+      const approved = [...defaultDocuments, ...(data.documents || [])];
+      requireValue(approved.length <= 64 && approved.every((u) => typeof u === 'string' && u.length <= 2048));
+      requireValue(
+        Array.isArray(data.projects) &&
+          Array.isArray(data.threads) &&
+          data.projects.length + data.threads.length <= 64,
+      );
+      requireValue(
+        data.projects.every(
+          (p) =>
+            typeof p.projectId === 'string' &&
+            projectId.test(p.projectId) &&
+            (!p.docsUrl || docs(p.docsUrl, approved)),
+        ),
+      );
+      requireValue(
+        data.threads.every(
+          (t) =>
+            typeof t.threadId === 'string' &&
+            threadId.test(t.threadId) &&
+            typeof t.title === 'string' &&
+            t.title.trim() &&
+            t.title.length <= 128,
+        ),
+      );
+      requireValue(
+        new Set(data.projects.map((p) => p.projectId)).size === data.projects.length &&
+          new Set(data.threads.map((t) => t.threadId)).size === data.threads.length,
+      );
+      return { ...scope, projects: data.projects, threads: data.threads, documents: approved };
+    } catch (error) {
+      if (error.code === 'ENOENT') return { ...scope, projects: [], threads: [] };
+      throw error;
+    } finally {
+      await file?.close();
+    }
+  }
+  const bucket = createHash('sha256')
+    .update(JSON.stringify(keys.map((k) => config[k])))
+    .digest('hex');
+  const selectedDir = join(dir, `project-rows-${bucket}`);
+  async function checkDirectory(directory) {
+    const stat = await lstat(directory);
+    requireValue(stat.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o077));
+  }
+  async function load() {
+    const settings = await registrations();
+    let files;
+    try {
+      await checkDirectory(selectedDir);
+      files = await readdir(selectedDir);
+    } catch (error) {
+      if (error.code === 'ENOENT') return settings;
+      throw error;
+    }
+    const rows = new Map(settings.projects.map((p) => [p.projectId, p]));
+    for (const file of files.sort()) {
+      if (!file.endsWith('.json') || !projectId.test(file.slice(0, -5))) continue;
+      const handle = await open(
+        join(selectedDir, file),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const stat = await handle.stat();
+        requireValue(
+          stat.isFile() && stat.uid === process.getuid() && !(stat.mode & 0o077) && stat.size <= 4096,
+        );
+        const row = JSON.parse(await handle.readFile('utf8'));
+        requireValue(row.projectId === file.slice(0, -5));
+        rows.set(row.projectId, {
+          projectId: row.projectId,
+          docsUrl: docs(row.docsUrl, settings.documents || defaultDocuments),
+        });
+      } finally {
+        await handle.close();
+      }
+    }
+    return { ...settings, projects: [...rows.values()] };
+  }
+  async function add(id, doc) {
+    requireValue(typeof id === 'string' && projectId.test(id));
+    const registered = await registrations();
+    const docsUrl = docs(doc, registered.documents || defaultDocuments);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await checkDirectory(dir);
+    await mkdir(selectedDir, { recursive: true, mode: 0o700 });
+    await checkDirectory(selectedDir);
+    // Each project has its own atomically replaced record. Other project registrations
+    // and private thread bindings survive concurrent updates and interrupted writes.
+    const tmp = join(selectedDir, `.${randomUUID()}`);
+    const file = await open(tmp, 'wx', 0o600);
+    try {
+      try {
+        await file.writeFile(JSON.stringify({ projectId: id, docsUrl }));
+      } finally {
+        await file.close();
+      }
+      await rename(tmp, join(selectedDir, `${id}.json`));
+    } finally {
+      await unlink(tmp).catch(() => {});
+    }
+  }
+  async function readHandoff(id) {
+    requireValue(threadId.test(id));
+    let handle;
+    try {
+      await checkDirectory(dir);
+      handle = await open(
+        join(dir, `thread-handoff-${id}.json`),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      const stat = await handle.stat();
+      requireValue(
+        stat.isFile() && stat.uid === process.getuid() && !(stat.mode & 0o077) && stat.size <= 32768,
+      );
+      const h = JSON.parse(await handle.readFile('utf8'));
+      if (h.threadId === id && typeof h.text === 'string') return h;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    } finally {
+      await handle?.close();
+    }
+    return undefined;
+  }
+  return { load, add, readHandoff };
+}
+
+export function createPortfolio(config, { store, createProject, createThread }) {
+  const uncertainReceipts = new Map();
+  let routes = new Map(),
+    documents = new Map(),
+    sources = new Map();
+  const accounts = new Map();
+  async function project(id, docsUrl) {
+    const key = JSON.stringify([id, docsUrl]);
+    if (!accounts.has(key)) accounts.set(key, createProject({ ...config, projectId: id, docsUrl }));
+    try {
+      return await accounts.get(key);
+    } catch (error) {
+      accounts.delete(key);
+      throw error;
+    }
+  }
+  async function listSnapshot() {
+    const settings = await store.load();
+    const rows = new Map([[config.projectId, { projectId: config.projectId, docsUrl: config.docsUrl }]]);
+    for (const p of settings.projects) rows.set(p.projectId, p);
+    const entries = [...rows.values()].map((p) => ({
+      id: p.projectId,
+      get: () => project(p.projectId, p.docsUrl),
+      docs: p.docsUrl,
+    }));
+    for (const thread of settings.threads) {
+      const id = `codex-project:${thread.threadId}`;
+      if (!sources.has(id)) sources.set(id, createThread(thread, { readHandoff: store.readHandoff }));
+      entries.push({ id, title: thread.title, get: () => sources.get(id) });
+    }
+    const results = await Promise.all(
+      entries.map(async (e) => {
+        try {
+          const src = await e.get(),
+            snapshot = await src.listSnapshot();
+          return { e, src, snapshot };
+        } catch {
+          return { e };
+        }
+      }),
+    );
+    const next = new Map(),
+      links = new Map(),
+      items = [],
+      completedIds = [],
+      projects = [];
+    for (const { e, src, snapshot } of results) {
+      if (!snapshot) {
+        projects.push({ id: e.id, name: `${e.title || 'Project'} · unavailable` });
+        continue;
+      }
+      projects.push(...snapshot.projects);
+      for (const item of snapshot.items) {
+        requireValue(!next.has(item.id) && item.projectId === e.id);
+        next.set(item.id, src);
+        items.push(item);
+      }
+      if (e.docs) links.set(e.id, e.docs);
+      completedIds.push(...(snapshot.completedIds || []));
+    }
+    routes = next;
+    documents = links;
+    return { items, completedIds, projects };
+  }
+  function route(id) {
+    const src = routes.get(id);
+    requireValue(src);
+    return src;
+  }
+  async function available() {
+    return (await project(config.projectId, config.docsUrl)).listProjects();
+  }
+  return {
+    listSnapshot,
+    docsUrl: (id) => documents.get(id),
+    async answer(intent) {
+      const source = route(intent.id);
+      try {
+        return await source.answer(intent);
+      } catch (error) {
+        if (error.code === 'ANSWER_OUTCOME_UNKNOWN') uncertainReceipts.set(intent.id, source);
+        throw error;
+      }
+    },
+    async readReceipt(intent) {
+      const source = uncertainReceipts.get(intent.id) || route(intent.id);
+      try {
+        const result = await source.readReceipt(intent);
+        uncertainReceipts.delete(intent.id);
+        return result;
+      } catch (error) {
+        if (error.code === 'ANSWER_NO_LONGER_CURRENT') uncertainReceipts.delete(intent.id);
+        throw error;
+      }
+    },
+    dispatchDraft: (intent) => route(intent.item.id).dispatchDraft(intent),
+    async choices() {
+      const settings = await store.load();
+      return {
+        projects: await available(),
+        selected: [config.projectId, ...settings.projects.map((p) => p.projectId)],
+        threads: settings.threads.map((t) => t.title),
+        documents: settings.documents || (config.docsUrl ? [config.docsUrl] : []),
+      };
+    },
+    async add(id, url) {
+      requireValue((await available()).some((p) => p.id === id));
+      await store.add(id, url);
+    },
+  };
+}
