@@ -9,8 +9,9 @@ import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
 import { inventoryChatUrl } from './chat-inventory.mjs';
 import { createCodexActivityObserver } from './codex-activity.mjs';
-import { createCodexThreadSource } from './codex-thread.mjs';
+import { createCodexThreadSource, openOwner } from './codex-thread.mjs';
 import { createDemo } from './demo.mjs';
+import { desktopCatalog } from './desktop-catalog.mjs';
 import { createPortfolio, portfolioStore } from './portfolio.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
@@ -30,7 +31,7 @@ async function createProject(settings) {
 const portfolio =
   config?.scope === 'project' && typeof process.getuid === 'function'
     ? createPortfolio(config, {
-        store: portfolioStore(config),
+        store: portfolioStore(config, undefined, desktopCatalog(openOwner)),
         createProject,
         createThread: createCodexThreadSource,
         observeCodex: createCodexActivityObserver(),
