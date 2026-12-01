@@ -26,9 +26,8 @@ func codexThreadURL(_ raw: String) -> URL? {
 }
 
 func chatWebURL(_ raw: String) -> URL? {
-    let prefix = "https://chatgpt.com/c/"
-    guard raw.hasPrefix(prefix), let id = UUID(uuidString: String(raw.dropFirst(prefix.count))),
-          raw == prefix + id.uuidString.lowercased() else { return nil }
+    let pattern = #"^https://(?:(?:chatgpt\.com/c|claude\.ai/chat)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|claude\.ai/cowork/cse_[a-zA-Z0-9]+)\z"#
+    guard raw.range(of: pattern, options: .regularExpression) != nil else { return nil }
     return URL(string: raw)
 }
 

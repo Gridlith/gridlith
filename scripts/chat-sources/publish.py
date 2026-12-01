@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Combine complete source snapshots for one local portfolio."""
+import argparse
+import json
+import os
+import stat
+import subprocess
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SOURCES = {"grok-bot", "claude-desktop", "claude-code"}
+
+
+def private_json(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Expected an owner-only metadata file")
+        return json.load(handle)
+
+
+def publish(directory, fragments):
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Expected an owner-only Gridlith directory")
+    portfolio = private_json(directory / "portfolio.json")
+    scope = {key: portfolio[key] for key in ("origin", "companyId", "projectId", "userId")}
+    now = datetime.now(timezone.utc)
+    chats, bindings = [], []
+    for source, path in fragments.items():
+        snapshot = private_json(path)
+        if snapshot["version"] != 1 or snapshot["scope"] != scope:
+            raise ValueError("Source portfolio mismatch")
+        observed = datetime.fromisoformat(snapshot["observedAt"].replace("Z", "+00:00"))
+        fresh = -timedelta(minutes=1) <= now - observed <= timedelta(minutes=15)
+        ids = set()
+        for chat in snapshot["chats"]:
+            if chat["source"] != source or not chat["id"] or chat["id"] in ids:
+                raise ValueError("Unexpected or duplicate source identity")
+            ids.add(chat["id"])
+            chats.append(chat if fresh else {**chat, "state": "stale"})
+        for binding in snapshot["bindings"]:
+            if binding["source"] != source or binding["id"] not in ids:
+                raise ValueError("Unknown binding identity")
+            bindings.append(binding)
+    output = {"version": 1, "scope": scope, "observedAt": now.isoformat(), "chats": chats, "bindings": bindings}
+    scripts = Path(__file__).resolve().parent
+    bundled_node = scripts.parent / "bin/node"
+    if bundled_node.is_file():
+        node = bundled_node
+        validator = scripts.parent / "runtime/scripts/chat-sources/validate.mjs"
+    else:
+        node = "node"
+        validator = scripts / "validate.mjs"
+    fd, name = tempfile.mkstemp(dir=directory)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(output, handle, ensure_ascii=False)
+        subprocess.run([node, validator, temp], check=True)
+        os.replace(temp, directory / "external-chats.json")
+    finally:
+        temp.unlink(missing_ok=True)
+    print(f"Published {len(chats)} chats")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", required=True, type=Path)
+    for source in sorted(SOURCES):
+        parser.add_argument("--" + source, required=True, type=Path)
+    args = vars(parser.parse_args())
+    directory = args.pop("directory")
+    publish(directory, {key.replace("_", "-"): path for key, path in args.items()})
