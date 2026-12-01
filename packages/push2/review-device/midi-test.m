@@ -69,6 +69,38 @@ static void checkLEDs(void) {
     frame[@"optionPage"]=@1;
     assert(buttonColor(frame,62) && !buttonColor(frame,63) && buttonColor(frame,20) && !buttonColor(frame,21));
 }
+static void checkRunningCell(void) {
+    resetLEDs();
+    NSMutableDictionary *active=[@{@"id":@"a",@"row":@0,@"column":@0,@"status":@"running"} mutableCopy];
+    NSDictionary *attention=@{@"id":@"b",@"row":@0,@"column":@1,@"status":@"running",@"attention":@"human"};
+    NSMutableDictionary *frame=[@{@"items":@[],@"selectedId":@"a",@"cells":@[active,attention]} mutableCopy];
+    [messages removeAllObjects];
+    assert(updateLEDs(frame,captureLED) && runningPads && regularPads && pulseTimer);
+    assert([messages containsObject:message(0x90,92,125)] && [messages containsObject:message(0x90,93,127)]);
+    const uint64_t period=7000000;
+    assert(blueOnTime(0,period)==period && blueOnTime(3000000000,period)==period);
+    assert(blueOnTime(750000000,period)==4725000 && blueOnTime(2250000000,period)==4725000);
+    assert(blueOnTime(1500000000,period)==2450000);
+    // At a PWM period near the trough, blue goes dark before the steady red pad.
+    const uint64_t t=214*period;
+    [messages removeAllObjects];
+    assert(pulseStep(t+3000000,captureLED)==3000000 && [messages.lastObject isEqual:message(0x90,92,0)]);
+    assert(pulseStep(t+6000000,captureLED)==1000000 && [messages.lastObject isEqual:message(0x90,93,0)]);
+    [messages removeAllObjects];
+    pulseStep(t+period,captureLED);
+    const uint8_t next[]={0x90,92,125,0x90,93,127};
+    assert([messages.lastObject isEqual:[NSData dataWithBytes:next length:sizeof next]]);
+    frame[@"cells"]=@[active];
+    active[@"status"]=@"idle";
+    assert(updateLEDs(frame,captureLED) && !runningPads && !regularPads && !pulseTimer);
+    assert([messages containsObject:message(0x90,92,126)]);
+    active[@"status"]=@"stale";
+    [messages removeAllObjects];
+    assert(updateLEDs(frame,captureLED) && [messages.lastObject isEqual:message(0x90,92,124)]);
+    active[@"status"]=@"running"; active[@"completing"]=@YES; active[@"completionPhase"]=@0;
+    assert(updateLEDs(frame,captureLED) && !pulseTimer && [messages.lastObject isEqual:message(0x90,92,23)]);
+}
+
 static void checkCompletedCell(void) {
     resetLEDs();
     NSMutableDictionary *cell=[@{@"id":@"t4",@"row":@1,@"column":@3,@"completionId":@"receipt-1",
@@ -145,6 +177,7 @@ int main(void) {
         guard=[NSObject new];
         if (getenv("GRIDLITH_MEASURE_PULSE")) { measurePulse(); return 0; }
         checkLEDs();
+        checkRunningCell();
         checkCompletedCell();
         FILE *capture=tmpfile();
         int original=dup(STDOUT_FILENO);

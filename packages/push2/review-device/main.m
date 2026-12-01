@@ -5,6 +5,7 @@
 #import <IOKit/IOMessage.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <time.h>
@@ -37,7 +38,7 @@ static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
 enum { RegularPad = 128 }; // Internal marker outside the 7-bit palette.
-static uint64_t regularPads, unreadPads, litPads, pulseEpoch;
+static uint64_t regularPads, unreadPads, runningPads, litPads, pulseEpoch;
 static dispatch_source_t pulseTimer;
 static bool pulseFailed;
 static const char endpointName[] = "Ableton Push 2 User Port";
@@ -168,7 +169,14 @@ static void stopPulse(void) {
     pulseEpoch++;
     if (pulseTimer) dispatch_source_cancel(pulseTimer);
     pulseTimer=nil;
-    regularPads=unreadPads=litPads=0;
+    regularPads=unreadPads=runningPads=litPads=0;
+}
+
+// Sample the breathing envelope once per PWM period so its off edge stays fixed.
+static uint64_t blueOnTime(uint64_t t,uint64_t period) {
+    const uint64_t cycle=3000000000;
+    double angle=(2.0*M_PI)*(t%cycle)/(double)cycle;
+    return llround(period*(0.675+0.325*cos(angle)));
 }
 
 static uint64_t pulseStep(uint64_t t,LEDWrite write) {
@@ -176,22 +184,26 @@ static uint64_t pulseStep(uint64_t t,LEDWrite write) {
     uint64_t phase=t%period;
     uint64_t visible=((t/halfBlink)%2) ? regularPads & ~unreadPads : regularPads;
     uint64_t on=phase<onTime ? visible : 0;
-    uint64_t changed=(on ^ litPads) & regularPads;
+    uint64_t blueTime=runningPads ? blueOnTime(t-phase,period) : 0;
+    if (phase<blueTime) on |= runningPads;
+    uint64_t changed=(on ^ litPads) & (regularPads | runningPads);
     uint8_t bytes[64*3];
     unsigned length=0;
     while (changed) {
         unsigned i=__builtin_ctzll(changed);
         bytes[length++]=0x90;
         bytes[length++]=36+i;
-        bytes[length++]=(on & (UINT64_C(1)<<i)) ? 127 : 0;
+        uint64_t bit=UINT64_C(1)<<i;
+        bytes[length++]=(on & bit) ? ((runningPads & bit) ? 125 : 127) : 0;
         changed &= changed-1;
     }
     if (length && !write(bytes,length)) return 0;
     litPads=on;
     uint64_t untilBlink=halfBlink-(t%halfBlink);
-    if (!visible) return untilBlink;
-    uint64_t untilEdge=(phase<onTime ? onTime : period)-phase;
-    return unreadPads ? MIN(untilEdge,untilBlink) : untilEdge;
+    uint64_t next=unreadPads ? untilBlink : UINT64_MAX;
+    if (visible) next=MIN(next,(phase<onTime ? onTime : period)-phase);
+    if (runningPads) next=MIN(next,(phase<blueTime ? blueTime : period)-phase);
+    return next;
 }
 
 static void armPulse(LEDWrite write) {
@@ -232,16 +244,19 @@ static bool updateLED(uint8_t status,uint8_t key,uint16_t state,uint16_t *old,LE
 static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
     @synchronized(guard) {
         bool blinking=false;
-        uint64_t regular=0,unread=0;
+        uint64_t regular=0,unread=0,running=0;
         for (unsigned i=0;i<64;i++) {
             if (!frame && padLEDs[i]==UINT16_MAX) continue;
             uint16_t light=frame ? padLight(frame,36+i,RegularPad) : 0;
             uint64_t bit=UINT64_C(1)<<i;
-            if ((light&255)==RegularPad) {
-                regular |= bit;
-                if (light>>8) unread |= bit;
+            if ((light&255)==RegularPad || light==RunningBlue) {
+                if (light==RunningBlue) running |= bit;
+                else {
+                    regular |= bit;
+                    if (light>>8) unread |= bit;
+                }
                 if (padLEDs[i]!=light) {
-                    if (!write((const uint8_t[]){0x90,36+i,127},3)) return false;
+                    if (!write((const uint8_t[]){0x90,36+i,light==RunningBlue ? 125 : 127},3)) return false;
                     litPads |= bit;
                     padLEDs[i]=light;
                 }
@@ -250,11 +265,11 @@ static bool updateLEDs(NSDictionary *frame,LEDWrite write) {
                 if (!updateLED(0x90,36+i,light,&padLEDs[i],write)) return false;
             }
         }
-        bool changed=regularPads!=regular || unreadPads!=unread;
-        regularPads=regular; unreadPads=unread; litPads &= regular;
-        if (!regular && pulseTimer) stopPulse();
-        if (regular && !pulseTimer) armPulse(write);
-        else if (regular && changed)
+        bool changed=regularPads!=regular || unreadPads!=unread || runningPads!=running;
+        regularPads=regular; unreadPads=unread; runningPads=running; litPads &= regular|running;
+        if (!regular && !running && pulseTimer) stopPulse();
+        if ((regular || running) && !pulseTimer) armPulse(write);
+        else if ((regular || running) && changed)
             dispatch_source_set_timer(pulseTimer,DISPATCH_TIME_NOW,DISPATCH_TIME_FOREVER,0);
         for (unsigned i=0;i<sizeof buttons;i++) {
             if (!frame && buttonLEDs[i]==UINT16_MAX) continue;
