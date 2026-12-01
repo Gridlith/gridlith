@@ -5,7 +5,7 @@ import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
   source,
-  { openLink, macControl, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+  { openLink, macControl, dispatchDraft, changed = () => {}, viewed = new Set(), onViewed = () => {} },
 ) {
   let draftTarget, heldFrame, draft;
   let slots = [],
@@ -55,9 +55,44 @@ export function createSession(
       onViewed(key);
     }
   }
+  const deliveryStatus = new Map();
+  const delivered = new Map();
+  const deliveryKey = (item) => JSON.stringify([item.id, item.primaryUrl]);
+  const destinationOf = (item, mode) => (mode === 'agent' ? item.agentDestination || '' : item.primaryUrl);
+  const draftKey = (value) =>
+    createHash('sha256')
+      .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
+      .digest('hex');
+  function releaseComposer(clearDraft = false) {
+    if (draftTarget)
+      macControl({
+        record: { ...draftTarget, pressed: false, cancelled: true, ...(clearDraft && { clearDraft }) },
+      });
+    draftTarget = heldFrame = undefined;
+  }
   function cancelRecording() {
-    if (draftTarget) macControl({ record: { ...draftTarget, pressed: false, cancelled: true } });
-    draftTarget = heldFrame = draft = undefined;
+    releaseComposer();
+    draft = undefined;
+  }
+  function editDraft(item, text, mode = draft?.mode || 'agent') {
+    if (!item?.primaryUrl || typeof text !== 'string' || Buffer.byteLength(text) > 12288) return;
+    const destination = destinationOf(item, mode);
+    if (
+      draft?.text === text &&
+      draft.mode === mode &&
+      draft.destination === destination &&
+      draft.revision === item.revision
+    )
+      return;
+    const value = { id: item.id, revision: item.revision, url: item.primaryUrl, text, mode, destination };
+    const status = delivered.get(draftKey(value)) || 'editing';
+    draft = {
+      ...value,
+      status,
+      nonce: randomUUID(),
+      canConfirm: status === 'editing' && !!dispatchDraft && !!destination && !!text.trim(),
+    };
+    pending = null;
   }
   function updateDraft(input) {
     if (
@@ -65,13 +100,60 @@ export function createSession(
       input?.key !== draftTarget.key ||
       input.id !== selectedId ||
       input.url !== selected()?.primaryUrl ||
-      typeof input.text !== 'string' ||
-      Buffer.byteLength(input.text) > 12288 ||
+      submitting ||
       Date.now() >= freshUntil
     )
       return;
-    draft = { id: selectedId, url: input.url, text: input.text };
+    editDraft(selected(), input.text);
     changed();
+  }
+  async function confirmDraft(event) {
+    if (!draft?.canConfirm || event.nonce !== draft.nonce) return;
+    const intent = draft;
+    submitting = true;
+    draft = { ...intent, status: 'sending', canConfirm: false };
+    changed();
+    try {
+      await refresh();
+      const item = selected();
+      if (
+        !item ||
+        draft?.nonce !== intent.nonce ||
+        item.id !== intent.id ||
+        item.primaryUrl !== intent.url ||
+        item.revision !== intent.revision ||
+        destinationOf(item, intent.mode) !== intent.destination
+      ) {
+        notice = 'The task changed. Review the current destination and wording.';
+        return;
+      }
+      let status, message;
+      try {
+        await dispatchDraft({ mode: intent.mode, item, text: intent.text, requestId: intent.nonce });
+        status = 'sent';
+        message = intent.mode === 'agent' ? 'Sent to agent' : 'Comment posted';
+      } catch (error) {
+        if (error?.code === 'DRAFT_NOT_SENT') {
+          status = 'failed';
+          message = 'Message was not sent. Check the destination and writer access, then confirm again.';
+        } else {
+          status = 'unknown';
+          message = 'Delivery unverified. Check the destination before sending another message.';
+        }
+      }
+      if (status !== 'failed') {
+        delivered.set(draftKey(intent), status);
+        deliveryStatus.set(deliveryKey(item), message);
+      }
+      if (draft?.nonce === intent.nonce) {
+        if (status === 'sent') releaseComposer(true);
+        draft = { ...intent, status, nonce: randomUUID(), canConfirm: status === 'failed' };
+        notice = message;
+      }
+    } finally {
+      submitting = false;
+      changed();
+    }
   }
   function resetQuestion() {
     pending = null;
@@ -160,6 +242,8 @@ export function createSession(
         project: item.projectName || item.projectId || 'Questions',
         canFocus: !!(item.primaryUrl || item.sourceUrl),
         canRecord: !!macControl && !!item.primaryUrl,
+        canDraft: !!item.primaryUrl,
+        deliveryStatus: deliveryStatus.get(deliveryKey(item)),
         canDocs: !!item.docsUrl,
       }));
     const key = JSON.stringify([
@@ -173,6 +257,8 @@ export function createSession(
       identity(selected()),
       optionPage,
       pending?.nonce,
+      draft?.nonce,
+      draft?.status,
       attentionOnly,
     ]);
     return {
@@ -242,7 +328,18 @@ export function createSession(
         });
         slots = reconcileQueue(slots, active, done, Date.now());
         records = slots.filter((item) => !item.completing);
-        if (draftTarget && selected()?.primaryUrl !== draftTarget.url) cancelRecording();
+        if (
+          (draftTarget && selected()?.primaryUrl !== draftTarget.url) ||
+          (draft && selected()?.primaryUrl !== draft.url)
+        )
+          cancelRecording();
+        else if (
+          draft &&
+          (draft.revision !== selected().revision ||
+            draft.destination !== destinationOf(selected(), draft.mode))
+        ) {
+          editDraft(selected(), draft.text, draft.mode);
+        }
         const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
         for (const item of slots) {
           const id = projectOf(item);
@@ -316,7 +413,7 @@ export function createSession(
         const length =
           (item ? item.title.length + 2 + item.text.length : 0) +
           (pending ? pending.label.length + 18 : 0) +
-          (draft ? draft.url.length + draft.text.length + 32 : 0);
+          (draft ? draft.url.length + draft.destination.length + draft.text.length + 128 : 0);
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
@@ -380,6 +477,21 @@ export function createSession(
         scroll = 0;
         pending = null;
         break;
+      case 'draftEdit':
+        if (!item?.primaryUrl || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
+          return;
+        releaseComposer();
+        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
+        if (!draft) scroll = 0;
+        editDraft(item, event.text);
+        break;
+      case 'draftMode':
+        if (!draft || !['agent', 'comment'].includes(event.mode)) return;
+        editDraft(item, draft.text, event.mode);
+        scroll = 0;
+        break;
+      case 'draftConfirm':
+        return confirmDraft(event);
       case 'pageScroll':
         if (item?.primaryUrl && macControl && Number.isInteger(event.delta) && event.delta) {
           macControl({
@@ -390,6 +502,8 @@ export function createSession(
       case 'record':
         if (!physical || !macControl || !item?.primaryUrl || event.pressed !== true || heldFrame) return;
         pending = null;
+        scroll = 0;
+        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
         draftTarget ??= { id: item.id, url: item.primaryUrl, key: randomUUID() };
         heldFrame = event.frameKey;
         macControl({ record: { ...draftTarget, pressed: true } });
@@ -402,7 +516,7 @@ export function createSession(
         }
         break;
       case 'confirm': {
-        if (draftTarget || !item || !pending || event.nonce !== pending.nonce) return;
+        if (draft || draftTarget || !item || !pending || event.nonce !== pending.nonce) return;
         const fingerprint = identity(item);
         const intent = { ...pending, title: item.title, fingerprint };
         submitting = true;
