@@ -99,6 +99,16 @@ int main(void) {
         for (int y=20;y<39;y++) assert(!memcmp(with+y*Stride,without+y*Stride,940*2));
         for (int row=1;row<=4;row++)
             assert(memcmp(with+(20+row*19)*Stride,without+(20+row*19)*Stride,19*Stride));
+        NSString *longDraft=@"First line\n2\n3\n4\n5\n6\nFinal wording";
+        NSDictionary *draft=@{@"id":item[@"id"],@"url":@"https://example.test/review/1",@"text":longDraft};
+        shortFrame[@"draft"]=draft;
+        NSData *preview=renderFrame(shortFrame,&maxAgain);
+        assert(maxAgain>=2 && ![preview isEqual:withoutAnswer]);
+        shortFrame[@"scroll"]=@(maxAgain);
+        assert(![preview isEqual:renderFrame(shortFrame,&maxAgain)]);
+        shortFrame[@"scroll"]=@0;
+        shortFrame[@"draft"]=@{@"id":@"another-item",@"url":draft[@"url"],@"text":longDraft};
+        assert([renderFrame(shortFrame,&maxAgain) isEqual:withoutAnswer]);
         NSDictionary *confirm=actionFor(frame,maximum,0xb0,109,127);
         assert([confirm[@"nonce"] isEqual:@"one-use"] && [confirm[@"frameKey"] isEqual:@"v1"]);
         assert(!actionFor(frame,maximum,0xb0,109,0));

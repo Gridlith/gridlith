@@ -10,4 +10,4 @@ uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed);
 NSDictionary *selectedItem(NSDictionary *frame);
 NSString *stringField(id value);
 
-enum { ReviewScrollCC = 78 };
+enum { ReviewScrollCC = 78, MasterScrollCC = 79, RecordCC = 86 };

@@ -163,6 +163,16 @@ int main(void) {
         feed(down,3,154,5); // still held across a frame change
         feed(up,3,155,5);
         feed(down,3,156,5);
+        NSDictionary *gestureFrame=@{@"frameKey":@"gesture",@"selectedId":@"T1",
+            @"items":@[@{@"id":@"T1",@"canFocus":@YES}]};
+        const uint8_t turn[]={0xb0,79,3}, left[]={0xb0,79,127};
+        const uint8_t recordDown[]={0xb0,86,127}, recordUp[]={0xb0,86,0};
+        shown=gestureFrame;
+        feed(turn,3,157,5);feed(turn,3,158,5);feed(left,3,159,5);
+        feed(recordDown,3,160,5);feed(recordDown,3,161,5);
+        shown=nil; // The release must survive a display refresh and carry the original identity.
+        feed(recordUp,3,159,5);feed(recordUp,3,162,5);feed(recordUp,3,163,5);
+        shown=gestureFrame;feed(recordDown,3,165,5);
         uint8_t live[sizeof user_mode_command];
         memcpy(live,user_mode_command,sizeof live);
         live[sizeof live-2]=0;
@@ -180,6 +190,20 @@ int main(void) {
             NSDictionary *action=[NSJSONSerialization JSONObjectWithData:
                 [NSData dataWithBytes:line length:strlen(line)] options:0 error:NULL];
             assert([action[@"type"] isEqual:@"confirm"] && [action[@"nonce"] isEqual:nonce]);
+        }
+        for (NSNumber *delta in @[@3,@3,@(-1)]) {
+            assert(fgets(line,sizeof line,capture));
+            NSDictionary *action=[NSJSONSerialization JSONObjectWithData:
+                [NSData dataWithBytes:line length:strlen(line)] options:0 error:NULL];
+            assert([action[@"type"] isEqual:@"pageScroll"] && [action[@"delta"] isEqual:delta]);
+        }
+        for (unsigned edge=0;edge<4;edge++) {
+            assert(fgets(line,sizeof line,capture));
+            NSDictionary *action=[NSJSONSerialization JSONObjectWithData:
+                [NSData dataWithBytes:line length:strlen(line)] options:0 error:NULL];
+            assert([action[@"type"] isEqual:@"record"] && [action[@"frameKey"] isEqual:@"gesture"]);
+            assert([action[@"pressed"] boolValue]==(edge%2==0));
+            assert([action[@"cancelled"] boolValue]==(edge==3));
         }
         assert(!fgets(line,sizeof line,capture));
         fclose(capture);

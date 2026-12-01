@@ -8,6 +8,8 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
 | Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                 |
+| Master volume encoder | Send relative page scroll steps for the selected task’s focus window. |
+| Record | Send the press and release for the selected task. A lost connection cancels a held gesture. |
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.     |
 | Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).               |
 | First two buttons above the display | Filter for attention (first) or open the selected document (second).                      |
@@ -18,6 +20,8 @@ The macOS application launches this native Apple Silicon helper, writes session 
 When the source confirms that an open task has completed, its pad stops accepting selections and flashes purple three times. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
 High-priority requests blink full red. Regular requests blink at half the frequency. Their lit phase alternates the same full red and black on a 7 ms cycle (6 ms lit, 1 ms dark) for a nominal 85.7% red duty cycle. Actual perceived brightness depends on the controller and timing. Viewed requests retain their priority brightness while attention is needed. Immediate User-port messages update only the affected pads, and the helper leaves the shared palette intact. The option, navigation, Focus, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
+
+When the selected task has a draft, the screen shows its destination and complete wording. The rightmost display encoder scrolls the preview.
 
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 

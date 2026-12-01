@@ -55,6 +55,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         return 0;
     }
     switch (cc) {
+        case RecordCC: return [item[@"canFocus"] boolValue] ? 127 : 0;
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
         case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
         case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
@@ -72,7 +73,10 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
 
 NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, uint8_t key, uint8_t value) {
     NSString *frameKey = stringField(frame[@"frameKey"]);
-    if (!frameKey.length || !value) return nil;
+    if (!frameKey.length) return nil;
+    if (status==0xb0 && key==RecordCC && (value==0 || value==127) && buttonColor(frame,key))
+        return @{@"type":@"record", @"pressed":@(value!=0), @"frameKey":frameKey};
+    if (!value) return nil;
     NSMutableDictionary *out = [@{@"frameKey":frameKey} mutableCopy];
     if (status == 0x90 && key >= 36 && key <= 99) {
         NSDictionary *cell=cellForNote(frame,key);
@@ -81,7 +85,10 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         out[@"row"] = @(7 - (key - 36) / 8);
         out[@"column"] = @((key - 36) % 8);
     } else if (status != 0xb0) return nil;
-    else if (key == ReviewScrollCC) {
+    else if (key == MasterScrollCC) {
+        if (![selectedItem(frame)[@"canFocus"] boolValue] || [frame[@"submitting"] boolValue]) return nil;
+        out[@"type"] = @"pageScroll"; out[@"delta"] = @(value <= 63 ? value : value-128);
+    } else if (key == ReviewScrollCC) {
         NSInteger before = [frame[@"scroll"] integerValue], delta = value <= 63 ? value : value - 128;
         NSInteger offset = MAX(0, MIN(before,maximum));
         NSInteger after = MAX(0, MIN(offset + delta,maximum));

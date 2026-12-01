@@ -70,11 +70,14 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)MAX(1,[frame[@"pages"] integerValue])];
     lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
     bar(ctx,19,1,.13,.29,.34);
-    NSString *title = stringField(item[@"title"]);
+    NSDictionary *draft=[frame[@"draft"] isKindOfClass:NSDictionary.class] ? frame[@"draft"] : nil;
+    if (!item || ![draft[@"id"] isEqual:item[@"id"]]) draft=nil;
+    NSString *title = draft ? @"Draft comment" : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
     NSMutableAttributedString *text = [textStyle(title,17,YES,1) mutableCopy];
-    NSString *body = stringField(item[@"text"]);
+    NSString *body = draft ? [NSString stringWithFormat:@"%@\n%@",stringField(draft[@"url"]),stringField(draft[@"text"])]
+                           : stringField(item[@"text"]);
     NSString *notice = stringField(frame[@"notice"]);
     if ([notice isEqualToString:@"Choose a pad to inspect its task."] && item) notice = @"";
     if (!body.length && !item && !notice.length) body = @"Choose a lit pad to inspect its task.";
