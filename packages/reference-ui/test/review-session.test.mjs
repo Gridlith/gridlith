@@ -332,3 +332,50 @@ test('only a witnessed completion pulses, immediately drops actions, and a stale
   await session.act({ type: 'pad', row: 0, column: 1, frameKey: before });
   assert.equal(session.frame().selectedId, null);
 });
+
+test('hardware dictation binds a draft to a selected destination and never submits it', async () => {
+  const first = {
+    id: 'first',
+    title: 'Review',
+    revision: 'one',
+    projectId: 'p',
+    text: '',
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    options: [],
+  };
+  const second = { ...first, id: 'second', primaryUrl: 'https://github.com/example/project/pull/2' };
+  const commands = [];
+  const s = createSession(
+    { list: async () => [first, second] },
+    { macControl: (command) => commands.push(command) },
+  );
+  await s.refresh();
+  const act = (event, physical = true) => s.act({ frameKey: s.frame().frameKey, ...event }, physical);
+  await act({ type: 'record', pressed: true }, false);
+  assert.deepEqual(commands, []);
+  await act({ type: 'record', pressed: true });
+  const bound = commands[0].record;
+  assert.equal(bound.id, first.id);
+  assert.equal(bound.url, first.primaryUrl);
+  const pressFrame = s.frame().frameKey;
+  await act({ type: 'record', pressed: true });
+  assert.equal(commands.length, 1);
+  s.updateDraft({ ...bound, text: 'Check the title.' });
+  assert.equal(s.frame().draft.text, 'Check the title.');
+  await act({ type: 'record', pressed: false, frameKey: pressFrame });
+  assert.equal(commands[1].record.pressed, false);
+  await act({ type: 'pageScroll', delta: 3 });
+  assert.deepEqual(commands[2], { pageScroll: { url: first.primaryUrl, delta: 3 } });
+  await act({ type: 'confirm' });
+  await act({ type: 'next' });
+  await act({ type: 'pad', row: 0, column: 1 });
+  assert.equal(commands.at(-1).record.cancelled, true);
+  s.updateDraft({ ...bound, text: 'Late text' });
+  assert.equal(s.frame().draft, undefined);
+  await act({ type: 'pad', row: 0, column: 0 });
+  await act({ type: 'record', pressed: true });
+  assert.notEqual(commands.at(-1).record.key, bound.key);
+  s.updateDraft({ ...bound, text: 'Old draft after returning' });
+  assert.equal(s.frame().draft, undefined);
+  s.cancelRecording();
+});

@@ -113,6 +113,7 @@ function render(frame) {
     body.className = 'question';
     const title = node('h2', item.title.endsWith(':') ? item.title : `${item.title}:`);
     body.append(title, ` ${item.text}`);
+    if (state.draft) body.append(`\nReply draft · ${state.draft.url}\n${state.draft.text}`);
     if (pending) body.append(`\nSelected answer: ${pending.label}`);
     detail.append(node('small', item.project), body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);

@@ -5,8 +5,9 @@ import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
   source,
-  { openLink, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+  { openLink, macControl, changed = () => {}, viewed = new Set(), onViewed = () => {} },
 ) {
+  let draftTarget, heldFrame, draft;
   let slots = [],
     projects = [],
     focusedProjectId = null,
@@ -54,7 +55,26 @@ export function createSession(
       onViewed(key);
     }
   }
+  function cancelRecording() {
+    if (draftTarget) macControl({ record: { ...draftTarget, pressed: false, cancelled: true } });
+    draftTarget = heldFrame = draft = undefined;
+  }
+  function updateDraft(input) {
+    if (
+      !draftTarget ||
+      input?.key !== draftTarget.key ||
+      input.id !== selectedId ||
+      input.url !== selected()?.primaryUrl ||
+      typeof input.text !== 'string' ||
+      Buffer.byteLength(input.text) > 12288 ||
+      Date.now() >= freshUntil
+    )
+      return;
+    draft = { id: selectedId, url: input.url, text: input.text };
+    changed();
+  }
   function select(id) {
+    cancelRecording();
     selectedId = id;
     pending = null;
     scroll = optionPage = 0;
@@ -135,7 +155,8 @@ export function createSession(
         revision: item.revision,
         options: item.options,
         project: item.projectName || item.projectId || 'Questions',
-        canFocus: !!item.sourceUrl,
+        canFocus: !!(item.primaryUrl || item.sourceUrl),
+        canRecord: !!macControl && !!item.primaryUrl,
         canDocs: !!item.docsUrl,
       }));
     const key = JSON.stringify([
@@ -162,6 +183,7 @@ export function createSession(
       pending,
       notice,
       receipt,
+      draft,
       bank,
       page,
       attentionOnly,
@@ -217,6 +239,7 @@ export function createSession(
         });
         slots = reconcileQueue(slots, active, done, Date.now());
         records = slots.filter((item) => !item.completing);
+        if (draftTarget && selected()?.primaryUrl !== draftTarget.url) cancelRecording();
         const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
         for (const item of slots) {
           const id = projectOf(item);
@@ -259,7 +282,16 @@ export function createSession(
     });
     return refreshing;
   }
-  async function act(event) {
+  async function act(event, physical = false) {
+    // A key-up belongs to the original press even when a refresh changed the frame.
+    if (physical && event?.type === 'record' && event.pressed === false) {
+      if (draftTarget && heldFrame !== undefined && heldFrame === event.frameKey) {
+        heldFrame = undefined;
+        if (event.cancelled) cancelRecording();
+        else macControl({ record: { ...draftTarget, pressed: false } });
+      }
+      return;
+    }
     if (submitting || !event || event.frameKey !== frame().frameKey) return;
     if (Date.now() >= freshUntil) {
       await refresh();
@@ -280,7 +312,8 @@ export function createSession(
         if (delta) markViewed(item);
         const length =
           (item ? item.title.length + 2 + item.text.length : 0) +
-          (pending ? `\nSelected answer: ${pending.label}`.length : 0);
+          (pending ? pending.label.length + 18 : 0) +
+          (draft ? draft.url.length + draft.text.length + 32 : 0);
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
@@ -325,6 +358,7 @@ export function createSession(
         if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6) return;
         const opt = item?.options[optionPage * 6 + event.index];
         if (opt && pending?.optionId !== opt.id) {
+          cancelRecording();
           markViewed(item);
           scroll = 0;
           pending = {
@@ -339,18 +373,33 @@ export function createSession(
         break;
       }
       case 'cancel':
+        cancelRecording();
         scroll = 0;
         pending = null;
+        break;
+      case 'pageScroll':
+        if (item?.primaryUrl && macControl && Number.isInteger(event.delta) && event.delta) {
+          macControl({
+            pageScroll: { url: item.primaryUrl, delta: Math.max(-63, Math.min(63, event.delta)) },
+          });
+        }
+        return;
+      case 'record':
+        if (!physical || !macControl || !item?.primaryUrl || event.pressed !== true || heldFrame) return;
+        pending = null;
+        draftTarget ??= { id: item.id, url: item.primaryUrl, key: randomUUID() };
+        heldFrame = event.frameKey;
+        macControl({ record: { ...draftTarget, pressed: true } });
         break;
       case 'focus':
       case 'docs':
         if (item) {
           await openLink(item, event.type);
-          if (event.type === 'focus' && item.sourceUrl) markViewed(item);
+          if (event.type === 'focus' && (item.primaryUrl || item.sourceUrl)) markViewed(item);
         }
         break;
       case 'confirm': {
-        if (!item || !pending || event.nonce !== pending.nonce) return;
+        if (draftTarget || !item || !pending || event.nonce !== pending.nonce) return;
         const fingerprint = identity(item);
         const intent = { ...pending, title: item.title, fingerprint };
         submitting = true;
@@ -391,5 +440,5 @@ export function createSession(
     }
     changed();
   }
-  return { frame, refresh, act };
+  return { frame, refresh, act, updateDraft, cancelRecording };
 }

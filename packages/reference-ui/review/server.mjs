@@ -28,20 +28,26 @@ let device,
   ticketExpiry,
   credentials = new Map();
 const clients = new Set();
+const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
+const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
+  macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
   changed: broadcast,
   openLink: async (item, kind) => {
-    const raw = kind === 'docs' ? item.docsUrl : item.sourceUrl;
+    const raw = kind === 'docs' ? item.docsUrl : item.primaryUrl || item.sourceUrl;
     if (!raw || !config) return;
     const url = new URL(raw);
     if (url.username || url.password) return;
     if (
       kind === 'docs'
         ? url.protocol !== 'https:' || url.href !== new URL(config.docsUrl).href
-        : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
+        : item.primaryUrl
+          ? url.origin !== 'https://github.com'
+          : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
     )
       return;
+    if (nativeControls && kind === 'focus') return sendMac({ focusUrl: url.href });
     await new Promise((resolve, reject) =>
       execFile('/usr/bin/open', [url.href], { env: { PATH: '/usr/bin:/bin' } }, (error) =>
         error ? reject(error) : resolve(),
@@ -49,6 +55,14 @@ const session = createSession(source, {
     );
   },
 });
+if (nativeControls) {
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    if (line.length > 98304) return;
+    try {
+      session.updateDraft(JSON.parse(line).draft);
+    } catch {}
+  });
+}
 function broadcast() {
   const frame = session.frame();
   const data = JSON.stringify(frame);
@@ -78,6 +92,7 @@ function deviceStatus(status, reason) {
   const message =
     deviceHints.get(reason) ||
     (status === 'error' ? 'Connection failed. Retry the Push connection.' : status);
+  if (status !== 'connected') session.cancelRecording();
   if (lastDeviceStatus === status && lastDeviceMessage === message) return;
   lastDeviceStatus = status;
   lastDeviceMessage = message;
@@ -98,10 +113,11 @@ function startDevice() {
           deviceStatus(event.status, event.reason);
         return;
       }
-      void session.act(event).catch(() => {});
+      void session.act(event, true).catch(() => {});
     } catch {}
   });
   child.on('close', () => {
+    session.cancelRecording();
     device = null;
     if (!released && !closing) restart = setTimeout(startDevice, 1500);
   });
@@ -218,6 +234,7 @@ process.on('SIGUSR1', pair);
 function stop() {
   if (closing) return;
   closing = true;
+  session.cancelRecording();
   clearInterval(refresh);
   clearTimeout(restart);
   device?.stdin.end();
