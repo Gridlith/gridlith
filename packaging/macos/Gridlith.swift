@@ -256,6 +256,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var nextStart: (() -> Void)?
     var exiting = false
     var pairingRequests = 0
+    var openRowManager = false
     func button(_ title: String, _ action: Selector) -> NSButton {
         NSButton(title: title, target: self, action: action)
     }
@@ -277,7 +278,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         deviceMessage.widthAnchor.constraint(equalToConstant: 490).isActive = true
         body.addArrangedSubview(deviceMessage)
         body.addArrangedSubview(NSStackView(views: [controlHealth, button("Accessibility settings…", #selector(accessibilitySettings))]))
-        let controls = NSStackView(views: [button("Open matrix", #selector(openMatrix)),
+        let controls = NSStackView(views: [button("Open matrix", #selector(openMatrix)), button("Manage rows…", #selector(manageRows)),
             deviceButton, button("Use demo", #selector(demo))])
         body.addArrangedSubview(controls)
         let fields: [(String,NSTextField)] = [("Paperclip origin",origin),("Company ID",company),
@@ -324,13 +325,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for (title, action) in [("Open matrix",#selector(openMatrix)),("Settings",#selector(show)),
+        for (title, action) in [("Open matrix",#selector(openMatrix)),("Manage rows…",#selector(manageRows)),("Settings",#selector(show)),
                                 ("Quit Gridlith",#selector(NSApplication.terminate(_:)))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = title == "Quit Gridlith" ? NSApp : self
         }
         deviceMenuItem.target = self
-        menu.insertItem(deviceMenuItem, at: 2)
+        menu.insertItem(deviceMenuItem, at: 3)
         updateDevice(state: nil, message: "")
         menuItem.menu = menu
         if let data = try? Data(contentsOf: Settings.file),
@@ -474,8 +475,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         guard let p = host, p.isRunning, pairingRequests >= 0 else { return }
         kill(p.processIdentifier, SIGUSR2)
     }
-    @objc func openMatrix() {
+    @objc func manageRows() {
         guard let p = host, p.isRunning, pairingRequests >= 0 else { return }
+        openRowManager = true
+        openMatrix()
+    }
+    @objc func openMatrix() {
+        guard let p = host, p.isRunning, pairingRequests == 0 else { return }
         pairingRequests += 1
         kill(p.processIdentifier, SIGUSR1)
     }
@@ -496,6 +502,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         proc.standardOutput = pipe
         proc.standardInput = input
         proc.standardError = FileHandle.nullDevice
+        openRowManager = false
         pairingRequests = -1
         updateDevice(state: nil, message: "")
         status.stringValue = "Starting " + (settings == nil ? "demo…" : "Paperclip project…")
@@ -537,14 +544,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 while let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end])
                     pending.removeSubrange(...end)
-                    DispatchQueue.main.async { self.receive(line, from: proc, demo: settings == nil) }
+                    DispatchQueue.main.async { self.receive(line, from: proc, settings: settings) }
                 }
                 if pending.count > 65536 { return }
             }
         }
     }
 
-    func receive(_ line: Data, from proc: Process, demo: Bool) {
+    private func chromeIsDefault(for url: URL) -> Bool {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return false }
+        return Bundle(url: app)?.bundleIdentifier == "com.google.Chrome"
+    }
+
+    func receive(_ line: Data, from proc: Process, settings: Settings?) {
         guard host === proc, proc.isRunning,
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         if let url = object["url"] as? String, let address = URL(string: url),
@@ -552,14 +564,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
            address.user == nil, address.password == nil {
             if pairingRequests == 0 { return }
             pairingRequests = max(0, pairingRequests - 1)
-            status.stringValue = demo ? "Demo running" : "Paperclip project running"
-            NSWorkspace.shared.open(address)
+            status.stringValue = settings == nil ? "Demo running" : "Paperclip project running"
+            var parts = URLComponents(url: address, resolvingAgainstBaseURL: false)
+            if openRowManager { parts?.queryItems = [URLQueryItem(name: "manageRows", value: "1")] }
+            openRowManager = false
+            if let url = parts?.url { NSWorkspace.shared.open(url) }
         }
         if let raw = object["focusUrl"] as? String {
-            if let review = GitHubReview(raw) { reviewBrowser.focus(review) }
-            else if let url = URL(string: raw), url.user == nil, url.password == nil,
-                    url.scheme == "https" || (url.scheme == "http" && isLoopbackHost(url.host ?? "")) {
-                reviewBrowser.reset(); NSWorkspace.shared.open(url)
+            if let thread = codexThreadURL(raw) {
+                guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
+                    reviewBrowser.report("Install the Codex desktop app to focus this thread.")
+                    return
+                }
+                NSWorkspace.shared.open([thread], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                    if error != nil { DispatchQueue.main.async { self.reviewBrowser.report("Could not open the selected Codex thread.") } }
+                }
+            } else if let review = GitHubReview(raw) { reviewBrowser.focus(review.url) }
+            else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
+                if chromeIsDefault(for: url) { reviewBrowser.focus(url) }
+                else { reviewBrowser.reset(); NSWorkspace.shared.open(url) }
+            }
+        }
+        if let raw = object["closeFocusUrl"] as? String {
+            if let review = GitHubReview(raw) { reviewBrowser.close(review.url) }
+            else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
+                if chromeIsDefault(for: url) { reviewBrowser.close(url) }
+                else { reviewBrowser.report("Close tab is available for Paperclip in Google Chrome.") }
             }
         }
         if let scroll = object["pageScroll"] as? [String: Any], let raw = scroll["url"] as? String,
@@ -568,8 +598,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         }
         if let record = object["record"] as? [String: Any], let id = record["id"] as? String,
            let key = record["key"] as? String, !id.isEmpty, !key.isEmpty, key.utf8.count <= 512,
-           let raw = record["url"] as? String, let review = GitHubReview(raw), let pressed = record["pressed"] as? Bool {
-            replyComposer.record(id: id, review: review, url: raw, key: key, pressed: pressed, cancelled: record["cancelled"] as? Bool == true, clearDraft: record["clearDraft"] as? Bool == true)
+           let raw = record["url"] as? String, let pressed = record["pressed"] as? Bool {
+            replyComposer.record(id: id, url: raw, key: key, pressed: pressed, cancelled: record["cancelled"] as? Bool == true, clearDraft: record["clearDraft"] as? Bool == true)
         }
         if let message = object["deviceStatus"] as? String {
             updateDevice(state: object["deviceState"] as? String, message: message)

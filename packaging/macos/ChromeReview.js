@@ -4,7 +4,45 @@ function resource(address) {
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i.exec(
     address,
   );
-  return match ? match.slice(1).join('/').toLowerCase() : null;
+  if (match) return `github:${match.slice(1).join('/').toLowerCase()}`;
+  // Native accepts Paperclip targets only from its running project's configured origin.
+  // Keep path casing and scope; other pages on that server are independent destinations.
+  const issue =
+    /^(https?:)\/\/(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d+))?(\/[a-z0-9][a-z0-9_-]{0,127}\/issues\/[a-z0-9][a-z0-9_-]{0,127})\/?(?:[?#].*)?$/i.exec(
+      address,
+    );
+  if (!issue) return null;
+  const scheme = issue[1].toLowerCase(),
+    host = issue[2].toLowerCase();
+  if (scheme === 'http:' && host !== '127.0.0.1' && host !== '[::1]') return null;
+  const port = issue[3] && issue[3] !== (scheme === 'https:' ? '443' : '80') ? `:${issue[3]}` : '';
+  return `${scheme}//${host}${port}${issue[4]}`;
+}
+
+function uniqueMatch(chrome, target) {
+  let match;
+  for (const win of chrome.windows()) {
+    if (win.mode() !== 'normal') continue;
+    for (const tab of win.tabs()) {
+      if (resource(tab.url()) !== target) continue;
+      if (match) return null;
+      match = { window: String(win.id()), tab: String(tab.id()) };
+    }
+  }
+  return match;
+}
+
+function closeTab(chrome, win, id, target) {
+  // Bind the mutation itself to both the stable tab ID and the exact URL last read.
+  // An index or activeTab reference could retarget after a concurrent move/navigation.
+  const tabs = chrome.windows.byId(win.id()).tabs;
+  const address = tabs.byId(id).url();
+  if (resource(address) !== target) return '';
+  tabs.whose({ id, url: address })[0].close();
+  // Chrome can leave the tab open while a page asks the operator about unsaved work.
+  if (chrome.running() && chrome.windows().some((w) => w.tabs().some((t) => String(t.id()) === id)))
+    return 'pending';
+  return 'closed';
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: macOS calls this JXA entry point by name.
@@ -13,6 +51,23 @@ function run(argv) {
   const target = resource(address);
   if (!target) throw Error('Unsupported resource');
   const chrome = Application('com.google.Chrome');
+  if (action === 'closeKnown' || action === 'closeProbe' || action === 'closeUnique') {
+    if (!chrome.running() || !chrome.windows.length) return '';
+    if (action === 'closeKnown') {
+      for (const win of chrome.windows()) {
+        if (win.mode() === 'normal' && win.tabs().some((tab) => String(tab.id()) === tabId))
+          return closeTab(chrome, win, tabId, target);
+      }
+      return '';
+    }
+    const original = chrome.windows[0];
+    if (original.mode() !== 'normal') return '';
+    const match = uniqueMatch(chrome, target);
+    if (!match) return '';
+    if (action === 'closeProbe') return JSON.stringify({ original: String(original.id()), ...match });
+    if (String(original.id()) !== windowId || match.tab !== tabId || match.window !== argv[4]) return '';
+    return closeTab(chrome, chrome.windows.byId(match.window), tabId, target);
+  }
   if (action === 'prepare') {
     if (!chrome.running() || !chrome.windows.length) return '';
     const win = chrome.windows[0];

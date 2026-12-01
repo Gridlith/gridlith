@@ -50,7 +50,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
     NSDictionary *draft = selectedDraft(frame);
     if (draft && cc >= 20 && cc <= 25) {
-        if (cc > 21 || ![draft[@"canChangeMode"] isEqual:@YES]) return 0;
+        if (cc > 21 || [draft[@"mode"] isEqual:@"thread"] || ![draft[@"canChangeMode"] isEqual:@YES]) return 0;
         return [draft[@"mode"] isEqual:(cc == 20 ? @"agent" : @"comment")] ? 126 : 123;
     }
     if (cc >= 20 && cc <= 25) {
@@ -67,6 +67,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     switch (cc) {
         case RecordCC: return [item[@"canRecord"] boolValue] ? 127 : 0;
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
+        case 108: return [item[@"canCloseTab"] boolValue] ? 122 : 0;
         case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
         case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
         case 45: return [frame[@"bank"] integerValue]+1 < [frame[@"banks"] integerValue] ? 127 : 0;
@@ -98,7 +99,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         out[@"column"] = @((key - 36) % 8);
     } else if (status != 0xb0) return nil;
     else if (key == MasterScrollCC) {
-        if (![selectedItem(frame)[@"canRecord"] boolValue] || [frame[@"submitting"] boolValue]) return nil;
+        if ([selectedItem(frame)[@"sourceKind"] isEqual:@"codex-thread"] || ![selectedItem(frame)[@"canRecord"] boolValue] || [frame[@"submitting"] boolValue]) return nil;
         out[@"type"] = @"pageScroll"; out[@"delta"] = @(value <= 63 ? value : value-128);
     } else if (key == ReviewScrollCC) {
         NSInteger before = [frame[@"scroll"] integerValue], delta = value <= 63 ? value : value - 128;
@@ -124,6 +125,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     } else {
         switch (key) {
             case 26: out[@"type"] = @"focus"; break;
+            case 108: out[@"type"] = @"closeTab"; break;
             case 103: out[@"type"] = @"docs"; break;
             case 102: out[@"type"] = @"attention"; break;
             case 27: out[@"type"] = @"next"; break;

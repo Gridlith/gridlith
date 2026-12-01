@@ -41,6 +41,30 @@ struct ChromeWindowCandidates: Decodable {
     let matches: [String]
 }
 
+// Chrome updates the checked profile menu item asynchronously after a window switch.
+private func switchedToSameProfile(as original: ChromeProfileMarker, marker: () -> ChromeProfileMarker?,
+                                   pause: () -> Void) -> Bool {
+    var previous: ChromeProfileMarker?
+    for _ in 0..<8 {
+        pause()
+        guard let current = marker(), !CFEqual(current.window, original.window) else { previous = nil; continue }
+        if let first = previous, CFEqual(first.window, current.window), first.label == current.label {
+            return current.label == original.label
+        }
+        previous = current
+    }
+    return false
+}
+
+private func restoredWindow(_ original: ChromeProfileMarker, marker: () -> ChromeProfileMarker?,
+                            pause: () -> Void) -> Bool {
+    for _ in 0..<8 {
+        pause()
+        if let current = marker(), CFEqual(current.window, original.window), current.label == original.label { return true }
+    }
+    return false
+}
+
 // Profile names exist only within a single focus operation. Only a unique checked
 // Chrome menu item is used, never a page title, document body, or account cookie.
 func focusReviewWindow(_ address: String,
@@ -54,28 +78,35 @@ func focusReviewWindow(_ address: String,
           candidates.original == initialID, !candidates.matches.isEmpty else { return perform(["fallback", address, initialID]) }
     for candidate in candidates.matches {
         guard perform(["raise", address, candidates.original, candidate]) == "raised" else { continue }
-        var first: ChromeProfileMarker?
-        for _ in 0..<8 {
-            pause()
-            guard let new = marker(), !CFEqual(original.window, new.window) else {
-                first = nil; continue
-            }
-            if let prev = first, CFEqual(prev.window, new.window), prev.label == new.label {
-                if new.label == original.label,
-                   let result = perform(["select", address, candidate]), !result.isEmpty { return result }
-                break
-            }
-            first = new
-        }
+        if switchedToSameProfile(as: original, marker: marker, pause: pause),
+           let result = perform(["select", address, candidate]), !result.isEmpty { return result }
         // A concurrent manual window switch must win over this request.
         guard perform(["restore", address, candidate, candidates.original]) == "raised" else { return nil }
-        var restored = false
-        for _ in 0..<8 {
-            pause()
-            if let restoredMarker = marker(), CFEqual(restoredMarker.window, original.window),
-               restoredMarker.label == original.label { restored = true; break }
-        }
-        if !restored { break }
+        if !restoredWindow(original, marker: marker, pause: pause) { break }
     }
     return perform(["fallback", address, candidates.original])
+}
+
+private struct CloseCandidate: Decodable {
+    let original: String
+    let window: String
+    let tab: String
+}
+
+// Only close an untracked destination when Chrome reports a unique candidate. A
+// background window must prove the same profile and restore the original window first.
+func closeReviewWindow(_ address: String, trackedTab: String?, perform: ([String]) -> String?,
+                       marker: () -> ChromeProfileMarker? = ChromeProfileMarker.current,
+                       pause: () -> Void = { Thread.sleep(forTimeInterval: 0.05) }) -> String? {
+    if let id = trackedTab { return perform(["closeKnown", address, "", id]) }
+    guard let data = perform(["closeProbe", address])?.data(using: .utf8),
+          let candidate = try? JSONDecoder().decode(CloseCandidate.self, from: data) else { return nil }
+    if candidate.window != candidate.original {
+        guard let original = marker(),
+              perform(["raise", address, candidate.original, candidate.window]) == "raised" else { return nil }
+        let matched = switchedToSameProfile(as: original, marker: marker, pause: pause)
+        guard perform(["restore", address, candidate.window, candidate.original]) == "raised", matched,
+              restoredWindow(original, marker: marker, pause: pause) else { return nil }
+    }
+    return perform(["closeUnique", address, candidate.original, candidate.tab, candidate.window])
 }

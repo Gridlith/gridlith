@@ -128,12 +128,13 @@ private func verifyReviewControls() throws {
     var reply: ((String?) -> Void)?
     var foreground: pid_t? = 42
     var permitted = true, permissionRequests = 0, overlay = false
-    let browser = ReviewBrowser(command: { args, fn in commands.append(args); reply = fn },
+    var instance = "fixture-process"
+    let browser = ReviewBrowser(instance: { instance }, command: { args, fn in commands.append(args); reply = fn },
                                 front: { foreground }, checkPermission: { permitted },
                                 requestPermission: { permissionRequests += 1; return false }, scroll: { _, lines, _ in
                                     guard !overlay else { return false }; events.append(lines); return true
                                 })
-    browser.focus(review); reply?("1:2")
+    browser.focus(review.url); reply?("1:2")
     browser.move(review, delta: 1); precondition(commands.last?.suffix(2) == ["1","2"])
     reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
     precondition(events == [3])
@@ -154,6 +155,34 @@ private func verifyReviewControls() throws {
     browser.move(review, delta: 1)
     reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
     precondition(events == [3] && permissionNotice.contains("overlay"))
+    let source = "http://127.0.0.1:3100"
+    let issue = paperclipIssueURL(source + "/ABC/issues/opaque-id", origin: source)!
+    for invalid in [source + "/ABC/docs/opaque-id", source + "/ABC/issues/opaque-id/files",
+                    source + "/ABC/issues/a%2Fb", "http://127.0.0.1:3101/ABC/issues/opaque-id",
+                    "https://example.test/ABC/issues/opaque-id"] {
+        precondition(paperclipIssueURL(invalid, origin: source) == nil)
+    }
+    browser.focus(issue); reply?("8:9")
+    browser.close(review.url)
+    precondition(commands.last == ["close", review.url.absoluteString, instance, "2"])
+    reply?("pending")
+    browser.close(review.url)
+    precondition(commands.last == ["close", review.url.absoluteString, instance, "2"])
+    reply?("closed"); precondition(permissionNotice.contains("Closed"))
+    browser.close(review.url)
+    precondition(commands.last == ["close", review.url.absoluteString, instance])
+    reply?("")
+    browser.close(issue)
+    precondition(commands.last == ["close", issue.absoluteString, instance, "9"])
+    reply?(""); precondition(permissionNotice.contains("No verified"))
+    let countBeforeRelaunch = commands.count
+    instance = "restarted-process"
+    browser.close(issue)
+    precondition(commands.count == countBeforeRelaunch && permissionNotice.contains("restarted"))
+    browser.reset()
+    browser.close(issue)
+    precondition(commands.last == ["close", issue.absoluteString, instance])
+    reply?("")
     let composer = ReplyComposer()
     var keys: [Bool] = [], drafts: [[String]] = [], messages: [String] = []
     composer.present = { _,_ in }; composer.editorFocused = { _,_ in true }
@@ -162,7 +191,7 @@ private func verifyReviewControls() throws {
     composer.sendModifier = { keys.append($0) }
     composer.changed = { drafts.append([$0, $1, $2, $3]) }
     func record(_ pressed: Bool, _ key: String = "generation", cancelled: Bool = false) {
-        composer.record(id: "issue", review: review, url: raw, key: key, pressed: pressed, cancelled: cancelled)
+        composer.record(id: "issue", url: raw, key: key, pressed: pressed, cancelled: cancelled)
     }
     func waitForHold() {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -172,6 +201,11 @@ private func verifyReviewControls() throws {
         precondition(keys.last == true, "Timed out waiting for the Record hold event")
     }
     record(true); precondition(keys.isEmpty && messages == ["Permission required"])
+    let threadURL = "codex://threads/12345678-abcd-1234-9876-123456789abc"
+    precondition(codexThreadURL(threadURL)?.absoluteString == threadURL)
+    for invalid in [threadURL + "?x", threadURL + "/", threadURL.uppercased(), threadURL + "\n"] {
+        precondition(codexThreadURL(invalid) == nil)
+    }
     let notification = Notification(name: NSText.didChangeNotification)
     composer.field.string = #"a quoted draft " & <script>"#
     composer.textDidChange(notification)
@@ -193,11 +227,17 @@ private func verifyReviewControls() throws {
     composer.editorFocused = { _,_ in false }
     composer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
     precondition(discarded && keys.suffix(2) == [true, false])
-    composer.record(id: "issue", review: review, url: raw, key: "generation", pressed: false, cancelled: true, clearDraft: true)
+    composer.record(id: "issue", url: raw, key: "generation", pressed: false, cancelled: true, clearDraft: true)
     precondition(composer.field.string.isEmpty)
     let count = drafts.count
     composer.field.string = "stale"; composer.textDidChange(notification)
     precondition(drafts.count == count)
+    composer.record(id: "thread", url: threadURL, key: "thread-key", pressed: true, cancelled: false)
+    composer.field.string = "Operator reply"
+    composer.textDidChange(notification)
+    precondition(drafts.last == ["thread", threadURL, "thread-key", "Operator reply"])
+    composer.record(id: "thread", url: threadURL, key: "thread-key", pressed: false, cancelled: true, clearDraft: true)
+    precondition(composer.field.string.isEmpty)
 }
 
 private func verifyChromeProfileRouting() {
@@ -223,6 +263,29 @@ private func verifyChromeProfileRouting() {
         }, pause: {})
         return (log, result)
     }
+    func simulateClose(window: String = "2", sameProfile: Bool = true, restore: Bool = true) -> [String] {
+        var current = "1", actions: [String] = []
+        let result = closeReviewWindow(url, trackedTab: nil, perform: { args in
+            actions.append(args[0])
+            switch args[0] {
+            case "closeProbe": return "{\"original\":\"1\",\"window\":\"\(window)\",\"tab\":\"9\"}"
+            case "raise": current = window; return "raised"
+            case "restore": current = "1"; return restore ? "raised" : ""
+            case "closeUnique":
+                precondition(current == "1" && args == ["closeUnique",url,"1","9",window])
+                return "closed"
+            default: preconditionFailure()
+            }
+        }, marker: {
+            ChromeProfileMarker(label: sameProfile || current == "1" ? "Work" : "Other", window: current as NSString)
+        }, pause: {})
+        precondition((result == "closed") == actions.contains("closeUnique"))
+        return actions
+    }
+    precondition(simulateClose() == ["closeProbe","raise","restore","closeUnique"])
+    precondition(simulateClose(window: "1") == ["closeProbe","closeUnique"])
+    precondition(!simulateClose(sameProfile: false).contains("closeUnique"))
+    precondition(!simulateClose(restore: false).contains("closeUnique"))
     let reused = exercise(["1":"Operator", "2":"Other", "3":"Operator"])
     precondition(reused.1 == "3:7" && reused.0.contains("restore:2") && !reused.0.contains("select:2"))
     let ambiguous = exercise(["1":"Operator", "2":"Other"])

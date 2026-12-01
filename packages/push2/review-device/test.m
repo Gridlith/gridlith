@@ -127,6 +127,14 @@ int main(void) {
         message[@"canChangeMode"]=@YES;
         message[@"mode"]=@"comment"; message[@"canConfirm"]=@NO;
         assert(buttonColor(shortFrame,21)==126 && !actionFor(shortFrame,0,0xb0,109,127));
+        NSDictionary *publicDraft=[message copy];
+        message[@"mode"]=@"thread"; message[@"canChangeMode"]=@NO; message[@"canConfirm"]=@YES;
+        shortItem[@"sourceKind"]=@"codex-thread"; shortItem[@"canRecord"]=@YES;
+        assert(buttonColor(shortFrame,86) && !buttonColor(shortFrame,20) && !buttonColor(shortFrame,21));
+        assert(!actionFor(shortFrame,0,0xb0,79,1) && !actionFor(shortFrame,0,0xb0,108,127));
+        assert([actionFor(shortFrame,0,0xb0,109,127)[@"type"] isEqual:@"draftConfirm"]);
+        shortFrame[@"draft"]=publicDraft;
+        [shortItem removeObjectForKey:@"sourceKind"]; [shortItem removeObjectForKey:@"canRecord"];
         NSData *preview=renderFrame(shortFrame,&maxAgain);
         assert(maxAgain>=2 && ![preview isEqual:withoutAnswer]);
         shortFrame[@"scroll"]=@(maxAgain);
@@ -144,6 +152,14 @@ int main(void) {
         assert(!buttonColor(frame,27) && !actionFor(frame,maximum,0xb0,27,127));
         assert(buttonColor(frame,103));
         assert([actionFor(frame,maximum,0xb0,26,127)[@"type"] isEqual:@"focus"]);
+        NSMutableDictionary *closable=[item mutableCopy];
+        closable[@"canCloseTab"]=@YES;
+        frame[@"items"]=@[closable];
+        assert(buttonColor(frame,108)==122);
+        assert(([actionFor(frame,maximum,0xb0,108,127) isEqual:@{@"type":@"closeTab",@"frameKey":@"v1"}]));
+        assert(!actionFor(frame,maximum,0xb0,108,0));
+        frame[@"submitting"]=@YES;
+        assert(!buttonColor(frame,108) && !actionFor(frame,maximum,0xb0,108,127));
         puts("Push 2 frame, bulk transfer and action mapping passed.");
     }
 }

@@ -62,7 +62,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSDictionary *item = selectedItem(frame);
     NSDictionary *draft=selectedDraft(frame);
     NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", buttonColor(frame,109) ? @"Confirm" : @""];
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", buttonColor(frame,108) ? @"Close tab" : @"", buttonColor(frame,109) ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *position = [NSString stringWithFormat:@"%@  ·  Tasks %ld/%ld  ·  Projects %ld/%ld",
@@ -71,7 +71,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)MAX(1,[frame[@"pages"] integerValue])];
     lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
     bar(ctx,19,1,.13,.29,.34);
-    NSString *title = draft ? ([draft[@"mode"] isEqual:@"comment"] ? @"Post comment" : @"Ask agent") : stringField(item[@"title"]);
+    NSString *title = draft ? (@{@"comment":@"Post comment", @"thread":@"Reply to thread"}[stringField(draft[@"mode"])] ?: @"Ask agent") : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
     NSMutableAttributedString *text = [textStyle(title,17,YES,1) mutableCopy];
@@ -123,7 +123,7 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         if (slot == 6) label = [item[@"canFocus"] boolValue] ? @"Focus" : @"";
         else if (slot == 7) label = [frame[@"canNext"] boolValue] ? @"Next request" : @"";
         else if (draft) {
-            if (slot < 2) {
+            if (slot < 2 && ![draft[@"mode"] isEqual:@"thread"]) {
                 label = slot == 0 ? @"Ask agent" : @"Post comment";
                 if ([draft[@"mode"] isEqual:(slot == 0 ? @"agent" : @"comment")]) {
                     CGContextSetRGBFillColor(ctx,.12,.43,.48,1);

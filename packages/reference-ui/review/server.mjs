@@ -5,8 +5,11 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
+import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
+import { createCodexThreadSource } from './codex-thread.mjs';
 import { createDemo } from './demo.mjs';
+import { createPortfolio, portfolioStore } from './portfolio.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
 
@@ -14,13 +17,23 @@ const secret = () => randomBytes(32).toString('hex');
 const config = process.env.GRIDLITH_REVIEW_CONFIG
   ? JSON.parse(await readFile(process.env.GRIDLITH_REVIEW_CONFIG, 'utf8'))
   : null;
-const source = config
-  ? (await import('../../paperclip/review.mjs')).createReviewSource({
-      ...config,
-      writer: await loadDraftWriter(config),
-      token: () => process.env.PAPERCLIP_READ_TOKEN,
-    })
-  : createDemo();
+async function createProject(settings) {
+  const src = createReviewSource({
+    ...settings,
+    writer: await loadDraftWriter(settings),
+    token: () => process.env.PAPERCLIP_READ_TOKEN,
+  });
+  return Object.assign(src, { dispatchDraft: createDraftDispatcher(src, settings) });
+}
+const portfolio =
+  config?.scope === 'project' && typeof process.getuid === 'function'
+    ? createPortfolio(config, {
+        store: portfolioStore(config),
+        createProject,
+        createThread: createCodexThreadSource,
+      })
+    : null;
+const source = portfolio || (config ? await createProject(config) : createDemo());
 const devicePath = process.env.GRIDLITH_DEVICE_HELPER;
 let device,
   released = false,
@@ -33,7 +46,7 @@ const clients = new Set();
 const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
-  ...(config?.scope === 'project' ? { dispatchDraft: createDraftDispatcher(source, config) } : {}),
+  ...(config?.scope === 'project' ? { dispatchDraft: source.dispatchDraft } : {}),
   macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
   changed: broadcast,
@@ -42,14 +55,28 @@ const session = createSession(source, {
     if (!raw || !config) return;
     const url = new URL(raw);
     if (url.username || url.password) return;
+    if (item.sourceKind === 'codex-thread') {
+      if (kind === 'focus' && nativeControls && /^codex:\/\/threads\/[a-f0-9-]{36}$/.test(raw))
+        sendMac({ focusUrl: raw });
+      return;
+    }
+    const registeredDoc = kind === 'docs' && (portfolio ? portfolio.docsUrl(item.projectId) : config.docsUrl);
     if (
       kind === 'docs'
-        ? url.protocol !== 'https:' || url.href !== new URL(config.docsUrl).href
+        ? url.protocol !== 'https:' || !registeredDoc || url.href !== new URL(registeredDoc).href
         : item.primaryUrl
           ? url.origin !== 'https://github.com'
           : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
     )
       return;
+    if (kind === 'closeTab') {
+      const targetPath = item.primaryUrl
+        ? /^\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/
+        : /^\/[a-z0-9][a-z0-9_-]{0,127}\/issues\/[a-z0-9][a-z0-9_-]{0,127}$/i;
+      if (nativeControls && url.href === raw && !url.search && !url.hash && targetPath.test(url.pathname))
+        sendMac({ closeFocusUrl: url.href });
+      return;
+    }
     if (nativeControls && kind === 'focus') return sendMac({ focusUrl: url.href });
     await new Promise((resolve, reject) =>
       execFile('/usr/bin/open', [url.href], { env: { PATH: '/usr/bin:/bin' } }, (error) =>
@@ -61,6 +88,7 @@ const session = createSession(source, {
 let controlStatus, statusTimer;
 function currentFrame() {
   const frame = session.frame();
+  frame.canManageRows = !!portfolio;
   if (controlStatus?.id === frame.selectedId && controlStatus) frame.handsfreeStatus = controlStatus.message;
   return frame;
 }
@@ -164,6 +192,8 @@ process.on('SIGUSR2', () => {
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/favicon.ico', ['../brand/favicon.ico', 'image/x-icon']],
+  ['/portfolio-client.mjs', ['portfolio-client.mjs', 'text/javascript']],
+  ['/?manageRows=1', ['index.html', 'text/html']],
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);
@@ -220,6 +250,18 @@ const server = createServer(async (req, res) => {
       .find((x) => x.startsWith(`${cookieName}=`))
       ?.split('=')[1];
     if (!(credentials.get(key) > Date.now())) return fail(403);
+    if (portfolio && req.method === 'GET' && req.url === '/rows') {
+      const choices = await portfolio.choices();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(choices));
+      return;
+    }
+    if (portfolio && req.method === 'POST' && req.url === '/rows') {
+      const row = await body(req);
+      await portfolio.add(row.projectId, row.docsUrl);
+      await session.refresh();
+      return fail(204);
+    }
     if (req.method === 'GET' && req.url === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       clients.add(res);

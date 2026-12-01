@@ -44,3 +44,16 @@ Focus opens the selected GitHub issue or pull request in Google Chrome. It reuse
 Record opens a plain-text draft on this Mac. With Wispr Flow running, hold Record to dictate and release to stop. Double-tap Record to keep dictating and tap once to finish. Short taps within 400 ms form a double-tap. Wispr pastes into the focused draft, and Gridlith previews up to 12 KiB of UTF-8 text on the controller. Moving to another item cancels capture. A draft stays in memory for the current session. On the Push, use the first two lower display buttons for **Ask agent** (default) or **Post comment**. Read the displayed destination and wording, use the rightmost display encoder to scroll, then press **Confirm** at the upper right. In the Session matrix, enter text, choose **Preview**, review the same destination and wording, and confirm. Ask agent creates a child instruction in Paperclip. A posted comment appears in the GitHub PR conversation. The pad stays until the queue importer observes GitHub closure. See [operator delivery setup](../../packages/paperclip/review.md#operator-delivery-from-the-pr-queue) for account and agent configuration.
 
 The native window displays **Mac input** and **Wispr** status. Click **Accessibility settings…** to allow the current Gridlith app in **System Settings → Privacy & Security → Accessibility** for dictation and scrolling. The controller reports a missing permission or obscured review, and confirms Record hold, lock and release. In **Wispr Flow → Settings → General → Shortcuts**, set **Push to talk** to **Fn**. For **Control + Option**, run `defaults write dev.gridlith.operator wisprControlOption -bool true` and match the binding in Flow. The Flow account and microphone permissions must be ready. A keyboard and ordinary paste also work in the reply draft.
+
+
+### Close the selected source tab
+
+**Close tab** closes the Chrome tab last selected by Focus for that destination, including a background tab or one moved to another normal window. Without a remembered tab, Gridlith requires a unique matching tab in the current Chrome profile. If the target cannot be verified, press Focus and try again.
+
+GitHub review links use Chrome. Paperclip issue links use the default browser, with tab reuse and Close tab available when Chrome is the default. Closing the tab leaves the source issue or pull request open.
+
+### Register rows and reply to a Codex thread
+
+Use **Manage rows…** in the Gridlith menu or Settings to open the row picker for the current portfolio. Add the projects and thread destinations you want on the matrix there.
+
+On a thread pad, **Focus** opens that exact conversation in the Codex desktop app. Hold **Record** to dictate or enter a message in Session matrix. **Reply to thread** shows the conversation destination and exact wording. Press the upper-right **Confirm** to submit. **Queued for thread** means the reply is waiting for delivery. **Delivered to thread** appears after the thread connection acknowledges it.
