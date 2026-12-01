@@ -29,14 +29,7 @@ static void checkLEDs(void) {
         @"items":@[@{@"id":@"1",@"options":@[@{@"id":@"x"}],@"canDocs":@YES,@"canFocus":@NO}],
         @"banks":@2,@"bank":@0,@"pages":@3,@"page":@2} mutableCopy];
     assert(updateLEDs(frame,captureLED));
-    assert([messages containsObject:message(0x90,92,127)] && pulseTimer);
-    assert(!animationRunning);
-    [messages removeAllObjects];
-    assert(pulseStep(6000000,captureLED)==1000000 && [messages.lastObject isEqual:message(0x90,92,0)]);
-    assert(pulseStep(7000000,captureLED)==6000000 && [messages.lastObject isEqual:message(0x90,92,127)]);
-    assert(pulseStep(1000000000,captureLED)==1000000000 && [messages.lastObject isEqual:message(0x90,92,0)]);
-    [messages removeAllObjects];
-    assert(pulseStep(1100000000,captureLED)==900000000 && !messages.count);
+    assert([messages containsObject:message(0x9f,92,127)] && animationRunning);
     for (NSNumber *cc in @[@20,@27,@45,@46,@102,@103]) assert(buttonColor(frame,cc.intValue));
     for (NSNumber *cc in @[@21,@26,@44,@47,@62,@63,@109]) assert(!buttonColor(frame,cc.intValue));
     [messages removeAllObjects];
@@ -55,7 +48,7 @@ static void checkLEDs(void) {
     [messages removeAllObjects];
     cell[@"unread"]=@NO;
     frame[@"pending"]=@{@"optionId":@"x",@"nonce":@"current"};
-    assert(updateLEDs(frame,captureLED) && messages.count==3);
+    assert(updateLEDs(frame,captureLED) && messages.count==4);
     assert([messages containsObject:message(0x90,92,127)] && [messages containsObject:message(0xb0,20,126)]);
     assert([messages containsObject:message(0xb0,109,126)]);
     assert(!animationRunning);
@@ -75,30 +68,30 @@ static void checkRunningCell(void) {
     NSDictionary *attention=@{@"id":@"b",@"row":@0,@"column":@1,@"status":@"running",@"attention":@"human"};
     NSMutableDictionary *frame=[@{@"items":@[],@"selectedId":@"a",@"cells":@[active,attention]} mutableCopy];
     [messages removeAllObjects];
-    assert(updateLEDs(frame,captureLED) && runningPads && regularPads && pulseTimer);
-    assert([messages containsObject:message(0x90,92,125)] && [messages containsObject:message(0x90,93,127)]);
-    const uint64_t period=7000000;
-    assert(blueOnTime(0,period)==period && blueOnTime(3000000000,period)==period);
-    assert(blueOnTime(750000000,period)==4725000 && blueOnTime(2250000000,period)==4725000);
-    assert(blueOnTime(1500000000,period)==2450000);
-    // At a PWM period near the trough, blue goes dark before the steady red pad.
-    const uint64_t t=214*period;
+    NSDictionary *unread=@{@"id":@"c",@"row":@0,@"column":@2,@"attention":@"human",@"unread":@YES,@"priority":@"high"};
+    frame[@"cells"]=@[active,attention,unread];
+    assert(updateLEDs(frame,captureLED) && animationRunning);
+    assert([messages containsObject:message(0x90,92,0)] && [messages containsObject:message(0x9a,92,125)]);
+    assert([messages containsObject:message(0x90,93,127)] && [messages containsObject:message(0x9e,94,127)]);
+    // Multiple animation cycles and repeated frames produce only realtime clock bytes.
+    NSData *tick=[NSData dataWithBytes:(uint8_t[]){0xf8} length:1];
+    for (unsigned i=0;i<120;i++) {
+        [messages removeAllObjects];
+        assert(updateLEDs(frame,captureLED) && advanceLEDClock(nextClock,captureLED));
+        assert(([messages isEqual:@[tick]]));
+    }
     [messages removeAllObjects];
-    assert(pulseStep(t+3000000,captureLED)==3000000 && [messages.lastObject isEqual:message(0x90,92,0)]);
-    assert(pulseStep(t+6000000,captureLED)==1000000 && [messages.lastObject isEqual:message(0x90,93,0)]);
-    [messages removeAllObjects];
-    pulseStep(t+period,captureLED);
-    const uint8_t next[]={0x90,92,125,0x90,93,127};
-    assert([messages.lastObject isEqual:[NSData dataWithBytes:next length:sizeof next]]);
     frame[@"cells"]=@[active];
     active[@"status"]=@"idle";
-    assert(updateLEDs(frame,captureLED) && !runningPads && !regularPads && !pulseTimer);
+    assert(updateLEDs(frame,captureLED) && !animationRunning);
     assert([messages containsObject:message(0x90,92,126)]);
+    [messages removeAllObjects];
+    assert(advanceLEDClock(nextClock,captureLED) && !messages.count);
     active[@"status"]=@"stale";
     [messages removeAllObjects];
     assert(updateLEDs(frame,captureLED) && [messages.lastObject isEqual:message(0x90,92,124)]);
     active[@"status"]=@"running"; active[@"completing"]=@YES; active[@"completionPhase"]=@0;
-    assert(updateLEDs(frame,captureLED) && !pulseTimer && [messages.lastObject isEqual:message(0x90,92,23)]);
+    assert(updateLEDs(frame,captureLED) && [messages.lastObject isEqual:message(0x90,92,23)]);
 }
 
 static void checkCompletedCell(void) {
@@ -121,7 +114,7 @@ static void checkCompletedCell(void) {
         [messages removeAllObjects];
         assert(updateLEDs(frame,captureLED) && !messages.count);
     }
-    assert(lit==3 && !animationRunning && !pulseTimer);
+    assert(lit==3 && !animationRunning);
     frame[@"draft"]=@{@"id":@"task", @"url":@"https://github.com/example/project/pull/1", @"text":@""};
     assert(validFrame(frame));
     [frame removeObjectForKey:@"draft"];
@@ -149,40 +142,9 @@ static void checkCompletedCell(void) {
     assert([messages containsObject:message(0xb0,42,0)] && [messages containsObject:message(0xb0,40,0)]);
 }
 
-// Optional local measurement of the actual dispatch timer with synthetic MIDI output.
-static uint64_t timeStart,lastEdge,onNanos;
-static bool timingOn;
-static unsigned cycles;
-static bool timeWrite(const uint8_t *bytes,unsigned length) {
-    for (unsigned i=0;i+2<length;i+=3) if (bytes[i]==0x90 && bytes[i+1]==92) {
-        uint64_t t=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        if (lastEdge && timingOn) onNanos+=t-lastEdge;
-        if (!timeStart) timeStart=t;
-        timingOn=bytes[i+2]!=0; lastEdge=t;
-        if (timingOn) cycles++;
-    }
-    return true;
-}
-
-static void measurePulse(void) {
-    mode=MIDI_OWN_USER;
-    resetLEDs();
-    NSDictionary *frame=@{@"items":@[],@"cells":@[@{@"id":@"1",@"row":@0,@"column":@0,@"attention":@"human"}]};
-    assert(updateLEDs(frame,timeWrite));
-    for (unsigned i=0;i<40;i++) {
-        NSInteger max;
-        assert(renderFrame(frame,&max) && updateLEDs(frame,timeWrite));
-        usleep(100000);
-    }
-    assert(updateLEDs(nil,timeWrite));
-    double elapsed=(lastEdge-timeStart)/1e9;
-    printf("Synthetic MIDI timing: %.3f s, %.1f%% red, %.2f ms per cycle, %u cycles.\n",
-           elapsed,onNanos/1e7/elapsed,elapsed*1000/cycles,cycles);
-}
 int main(void) {
     @autoreleasepool {
         guard=[NSObject new];
-        if (getenv("GRIDLITH_MEASURE_PULSE")) { measurePulse(); return 0; }
         checkLEDs();
         checkRunningCell();
         checkCompletedCell();
