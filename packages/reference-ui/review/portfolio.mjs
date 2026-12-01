@@ -5,7 +5,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { inventorySnapshot, loadChatInventory } from './chat-inventory.mjs';
+import { applyCodexActivity, inventorySnapshot, loadChatInventory } from './chat-inventory.mjs';
 
 const keys = ['origin', 'companyId', 'projectId', 'userId'];
 const projectId = /^[a-z\d][a-z\d_-]{0,127}$/i;
@@ -171,7 +171,7 @@ export function portfolioStore(config, dir = join(homedir(), 'Library', 'Applica
   return { load, add, readHandoff, loadInventory: () => loadChatInventory(config, dir) };
 }
 
-export function createPortfolio(config, { store, createProject, createThread }) {
+export function createPortfolio(config, { store, createProject, createThread, observeCodex }) {
   const uncertainReceipts = new Map();
   let routes = new Map(),
     documents = new Map();
@@ -237,7 +237,7 @@ export function createPortfolio(config, { store, createProject, createThread }) 
     try {
       const chats = inventorySnapshot(await store.loadInventory?.(), projects, settings.threads);
       for (const project of chats.projects) projects.push(project);
-      for (const chat of chats.items) items.push(chat);
+      for (const chat of await applyCodexActivity(chats.items, observeCodex)) items.push(chat);
     } catch {
       // Unavailable or invalid inventory leaves the authorized project sources usable.
     }

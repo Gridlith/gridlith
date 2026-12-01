@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { inventorySnapshot, loadChatInventory } from '../review/chat-inventory.mjs';
+import { applyCodexActivity, inventorySnapshot, loadChatInventory } from '../review/chat-inventory.mjs';
 import { createPortfolio } from '../review/portfolio.mjs';
 import { createSession } from '../review/session.mjs';
 
@@ -218,4 +218,37 @@ test('thousands of catchall chats stay accessible while only the visible bank an
   assert.equal(frame.items.length, 3); // Two visible pads plus the selection back in the first bank.
   assert.equal(frame.cells.at(-1).id, `codex:${uuid(2881)}`);
   assert.ok(JSON.stringify(frame).length < 8192);
+});
+
+test('only validated visible Codex inventory IDs enter the live activity check and uncertain signals preserve collected state', async () => {
+  const input = inventory([chat(0), chat(1), chat(2), chat(3, { source: 'chatgpt' }), chat(4)]);
+  const { items } = inventorySnapshot(input, [], [{ threadId: uuid(0) }], now);
+  const live = await applyCodexActivity(
+    items,
+    async (ids) => {
+      assert.deepEqual(ids, [uuid(1), uuid(2), uuid(4)]);
+      return new Map([
+        [uuid(1), { state: 'working', observedAt: now }],
+        [uuid(2), { state: 'attention', observedAt: now - 3600000 }],
+        [uuid(3), { state: 'working', observedAt: now }],
+        [uuid(4), { state: 'attention', observedAt: now }],
+      ]);
+    },
+    () => now,
+  );
+  assert.deepEqual(
+    live.map((i) => i.status),
+    ['running', 'idle', 'idle', 'blocked'],
+  );
+  assert.equal(live.at(-1).needsAttention, true);
+  assert.deepEqual(
+    await applyCodexActivity(
+      items,
+      async () => {
+        throw Error('unavailable');
+      },
+      () => now,
+    ),
+    items,
+  );
 });
