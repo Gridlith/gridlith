@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
+import { inventoryChatUrl } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
@@ -46,9 +47,12 @@ export function createSession(
     /^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.sourceUrl)
       ? item.sourceUrl
       : undefined;
-  const focusTarget = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl);
+  const focusTarget = (item) => {
+    if (item?.sourceKind === 'chat-inventory') return macControl ? inventoryChatUrl(item) : undefined;
+    return directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl;
+  };
   const draftTargetUrl = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl);
-  const canCloseTab = (item) => !!macControl && !directThread(item) && !!focusTarget(item);
+  const canCloseTab = (item) => !!macControl && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
   const viewKey = (item) =>
@@ -248,14 +252,16 @@ export function createSession(
   }
   const projectOf = (item) => item.projectId || 'questions';
   function groups() {
-    return projects
-      .filter((p) => !focusedProjectId || p.id === focusedProjectId)
-      .map((p) => ({
-        ...p,
-        tasks: slots.filter(
-          (item) => projectOf(item) === p.id && (!attentionOnly || needsAttention(item) || item.completing),
-        ),
-      }));
+    const rows = new Map();
+    for (const project of projects) {
+      if (!focusedProjectId || project.id === focusedProjectId)
+        rows.set(project.id, { ...project, tasks: [] });
+    }
+    for (const item of slots) {
+      if (!attentionOnly || needsAttention(item) || item.completing)
+        rows.get(projectOf(item))?.tasks.push(item);
+    }
+    return [...rows.values()];
   }
   function followSelection() {
     const rows = groups();
@@ -325,7 +331,8 @@ export function createSession(
         canFocus: !!focusTarget(item),
         canCloseTab: canCloseTab(item),
         canRecord: !!macControl && !!draftTargetUrl(item),
-        ...(directThread(item) && { sourceKind: item.sourceKind }),
+        ...(item.sourceKind && { sourceKind: item.sourceKind }),
+        ...(item.sourceKind === 'chat-inventory' && { inventorySource: item.inventorySource }),
         canDraft: !!draftTargetUrl(item),
         deliveryStatus: deliveryStatus.get(deliveryKey(item))?.message || threadReceipt(item)?.message,
         canDocs: !!item.docsUrl,

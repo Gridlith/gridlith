@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { inventorySnapshot, loadChatInventory } from '../review/chat-inventory.mjs';
+import { createPortfolio } from '../review/portfolio.mjs';
+import { createSession } from '../review/session.mjs';
+
+const scope = {
+  origin: 'http://127.0.0.1:3100',
+  companyId: 'sample',
+  projectId: 'board',
+  userId: 'operator',
+};
+const time = '2026-01-10T03:00:00Z',
+  now = Date.parse(time);
+const uuid = (n) => `11223344-5566-7788-99aa-${n.toString(16).padStart(12, '0')}`;
+const chat = (n, data = {}) => ({
+  source: 'codex',
+  id: uuid(n),
+  title: `Conversation ${n}`,
+  state: 'idle',
+  updatedAt: time,
+  ...data,
+});
+const inventory = (chats = [], bindings = []) => ({ version: 1, scope, observedAt: time, chats, bindings });
+
+test('explicit bindings group providers; native projects and the catchall follow in source order', () => {
+  const shared = { id: 'one', name: 'Acme' },
+    team = { id: 'ops', name: 'Operations' };
+  const chats = [
+    chat(0),
+    chat(1),
+    chat(2, { source: 'chatgpt' }),
+    chat(3, { nativeProject: shared }),
+    chat(4, { nativeProject: shared, source: 'chatgpt' }),
+    chat(5),
+    chat(6, { source: 'chatgpt' }),
+    chat(7),
+  ];
+  const bindings = [
+    { ...chats[1], project: shared, workstream: team },
+    { ...chats[2], project: shared, workstream: team },
+    { ...chats[7], project: { id: 'board', name: 'Override' } },
+  ];
+  const result = inventorySnapshot(
+    inventory(chats, bindings),
+    [{ id: 'board', name: 'Board' }],
+    [{ threadId: uuid(0) }],
+    now,
+  );
+  assert.equal(result.items.length, 7);
+  assert.equal(result.items[0].projectId, result.items[1].projectId);
+  assert.equal(result.items[0].projectName, 'Acme · Operations');
+  assert.equal(result.items[0].sourceUrl, `codex://threads/${uuid(1)}`);
+  assert.equal(result.items[1].sourceUrl, `https://chatgpt.com/c/${uuid(2)}`);
+  assert.notEqual(result.items[2].projectId, result.items[3].projectId);
+  assert.equal(result.items[4].projectId, result.items[5].projectId);
+  assert.equal(result.items[5].projectName, 'Other chats');
+  assert.equal(result.items[6].projectName, 'Board');
+  assert.equal(result.projects.length, 4);
+  assert.throws(() => inventorySnapshot(inventory([chat(1), chat(1)]), [], [], now));
+});
+
+test('fresh status and attention use provider evidence; expired observation overrides working and attention', () => {
+  const data = inventory([
+    chat(1, { state: 'working' }),
+    chat(2),
+    chat(3, { state: 'attention', priority: 'high' }),
+    chat(4, { state: 'stale' }),
+  ]);
+  const fresh = inventorySnapshot(data, [], [], now);
+  assert.deepEqual(
+    fresh.items.map((i) => i.status),
+    ['running', 'idle', 'blocked', 'stale'],
+  );
+  assert.equal(fresh.items[2].needsAttention, true);
+  assert.equal(fresh.items[2].priority, 'high');
+  assert.equal(
+    inventorySnapshot(data, [], [], now + 16 * 60000).items.every(
+      (i) => i.status === 'stale' && !i.needsAttention,
+    ),
+    true,
+  );
+});
+
+test('scope, ownership modes, regular files and atomic replacements determine import visibility', {
+  skip: !process.getuid && 'POSIX registry',
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'gridlith-inventory-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'chat-inventory.json'),
+    next = join(dir, 'next');
+  const publish = async (data) => {
+    await writeFile(next, JSON.stringify(data), { mode: 0o600 });
+    await rename(next, file);
+  };
+  assert.equal(await loadChatInventory(scope, dir), null);
+  await publish(inventory([chat(1)]));
+  assert.equal((await loadChatInventory(scope, dir)).chats.length, 1);
+  await publish(inventory([chat(2), chat(3)]));
+  assert.equal((await loadChatInventory(scope, dir)).chats.length, 2);
+  await assert.rejects(loadChatInventory({ ...scope, userId: 'other' }, dir));
+  await chmod(file, 0o644);
+  await assert.rejects(loadChatInventory(scope, dir));
+  await rename(file, next);
+  await symlink(next, file);
+  await assert.rejects(loadChatInventory(scope, dir));
+});
+
+test('all inventory banks are selectable, retain identity on regrouping and expose read-only controls', async () => {
+  const thread = { threadId: uuid(0), title: 'Pinned' };
+  const data = inventory(
+    Array.from({ length: 83 }, (_, n) => chat(n, { source: n % 2 ? 'chatgpt' : 'codex' })),
+  );
+  data.observedAt = new Date().toISOString();
+  const base = (id, name, items = []) => ({
+    listSnapshot: async () => ({ projects: [{ id, name }], items }),
+  });
+  const boardItem = {
+    id: 'pr',
+    title: 'Review',
+    text: '',
+    revision: 'r1',
+    options: [],
+    projectId: scope.projectId,
+  };
+  const source = createPortfolio(scope, {
+    store: { load: async () => ({ projects: [], threads: [thread] }), loadInventory: async () => data },
+    createProject: () => base(scope.projectId, 'Pull requests', [boardItem]),
+    createThread: () =>
+      base(`codex-project:${uuid(0)}`, 'Pinned', [
+        { ...boardItem, id: `codex:${uuid(0)}`, projectId: `codex-project:${uuid(0)}` },
+      ]),
+  });
+  const opened = [];
+  const session = createSession(source, {
+    macControl() {},
+    openLink: (item, kind) => opened.push([item.sourceUrl, kind]),
+  });
+  await session.refresh();
+  const act = (type, detail = {}) => session.act({ type, ...detail, frameKey: session.frame().frameKey });
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.name),
+    ['Pull requests', 'Pinned', 'Other chats'],
+  );
+  assert.equal(session.frame().banks, 11);
+  for (let n = 0; n < 10; n++) await act('bank', { delta: 1 });
+  await act('pad', { row: 2, column: 0 });
+  const selected = session.frame().selectedId;
+  assert.equal(selected, `chatgpt:${uuid(81)}`);
+  const current = session.frame().items.find((i) => i.id === selected);
+  assert.equal(current.canCloseTab, true);
+  assert.equal(current.canDraft, false);
+  await act('draftEdit', { text: 'Unsafe implicit reply' });
+  assert.equal(session.frame().draft, undefined);
+  await act('focus');
+  await act('closeTab');
+  assert.deepEqual(opened, [
+    [`https://chatgpt.com/c/${uuid(81)}`, 'focus'],
+    [`https://chatgpt.com/c/${uuid(81)}`, 'closeTab'],
+  ]);
+  assert.throws(() => source.dispatchDraft({ item: { id: selected } }));
+  data.bindings = [{ source: 'chatgpt', id: uuid(81), project: { id: 'ops', name: 'Operations' } }];
+  await session.refresh();
+  assert.equal(session.frame().selectedId, selected);
+  assert.equal(session.frame().cells.find((c) => c.id === selected).column, 0);
+  assert.equal(session.frame().rows.at(-1).name, 'Operations');
+  data.chats = null;
+  await session.refresh();
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.name),
+    ['Pull requests', 'Pinned'],
+  );
+});
+
+test('vertical pages include every project and keep a selected chat when the collector reorders the inventory', async () => {
+  const chats = Array.from({ length: 35 }, (_, n) =>
+    chat(n, { nativeProject: { id: `p-${n}`, name: `Project ${n}` } }),
+  );
+  const data = inventory(chats);
+  data.observedAt = new Date().toISOString();
+  const session = createSession(
+    {
+      listSnapshot: async () => inventorySnapshot(data, [], []),
+    },
+    {},
+  );
+  await session.refresh();
+  const act = (type, fields) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
+  assert.equal(session.frame().pages, 5);
+  for (let i = 0; i < 4; i++) await act('page', { delta: 1 });
+  await act('pad', { row: 2, column: 0 });
+  const selectedId = session.frame().selectedId;
+  assert.equal(selectedId, `codex:${uuid(34)}`);
+  data.chats.reverse();
+  await session.refresh();
+  assert.equal(session.frame().page, 4);
+  assert.equal(session.frame().selectedId, selectedId);
+  assert.equal(session.frame().cells.find((cell) => cell.id === selectedId).row, 2);
+});
+
+test('thousands of catchall chats stay accessible while only the visible bank and selection cross the bridge', async () => {
+  const chats = Array.from({ length: 2882 }, (_, n) => chat(n, { source: n < 2820 ? 'chatgpt' : 'codex' }));
+  const data = inventory(chats);
+  data.observedAt = new Date().toISOString();
+  const session = createSession({ listSnapshot: async () => inventorySnapshot(data, [], []) }, {});
+  await session.refresh();
+  assert.equal(session.frame().banks, 361);
+  for (let i = 0; i < 360; i++) {
+    await session.act({ type: 'bank', delta: 1, frameKey: session.frame().frameKey });
+  }
+  const frame = session.frame();
+  assert.equal(frame.bank, 360);
+  assert.equal(frame.cells.length, 2);
+  assert.equal(frame.items.length, 3); // Two visible pads plus the selection back in the first bank.
+  assert.equal(frame.cells.at(-1).id, `codex:${uuid(2881)}`);
+  assert.ok(JSON.stringify(frame).length < 8192);
+});

@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { inventorySnapshot, loadChatInventory } from './chat-inventory.mjs';
 
 const keys = ['origin', 'companyId', 'projectId', 'userId'];
 const projectId = /^[a-z\d][a-z\d_-]{0,127}$/i;
@@ -167,7 +168,7 @@ export function portfolioStore(config, dir = join(homedir(), 'Library', 'Applica
     }
     return undefined;
   }
-  return { load, add, readHandoff };
+  return { load, add, readHandoff, loadInventory: () => loadChatInventory(config, dir) };
 }
 
 export function createPortfolio(config, { store, createProject, createThread }) {
@@ -231,6 +232,14 @@ export function createPortfolio(config, { store, createProject, createThread }) 
       }
       if (e.docs) links.set(e.id, e.docs);
       completedIds.push(...(snapshot.completedIds || []));
+    }
+    // Read-only inventory never registers a provider mutation route.
+    try {
+      const chats = inventorySnapshot(await store.loadInventory?.(), projects, settings.threads);
+      for (const project of chats.projects) projects.push(project);
+      for (const chat of chats.items) items.push(chat);
+    } catch {
+      // Unavailable or invalid inventory leaves the authorized project sources usable.
     }
     routes = next;
     documents = links;

@@ -291,7 +291,7 @@ export function createCodexThreadSource(
         agentDestination: destination,
         options: [],
         text,
-        status: status === 'active' ? 'running' : 'review',
+        status: status === 'active' ? 'running' : status === 'idle' ? 'idle' : 'stale',
         revision: createHash('sha256')
           .update(JSON.stringify([threadId, title, text]))
           .digest('hex'),
