@@ -179,6 +179,13 @@ private func verifyReviewControls() throws {
     RunLoop.current.run(until: Date().addingTimeInterval(0.32))
     record(false); precondition(keys == [true,false,true,false])
     precondition(messages.contains(where: { $0.contains("Record held") }) && messages.last?.contains("Record released") == true)
+    var discarded = false
+    composer.discardRecording = { discarded = true }
+    record(true)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+    composer.editorFocused = { _,_ in false }
+    composer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    precondition(discarded && keys.suffix(2) == [true, false])
     record(false, cancelled: true)
     let count = drafts.count
     composer.field.string = "stale"; composer.textDidChange(notification)

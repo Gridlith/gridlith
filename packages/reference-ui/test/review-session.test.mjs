@@ -353,7 +353,10 @@ test('hardware dictation binds a draft to a selected destination and never submi
   const act = (event, physical = true) => s.act({ frameKey: s.frame().frameKey, ...event }, physical);
   await act({ type: 'record', pressed: true }, false);
   assert.deepEqual(commands, []);
+  await act({ type: 'scroll', delta: 1 });
+  assert.equal(s.frame().scroll, 1);
   await act({ type: 'record', pressed: true });
+  assert.equal(s.frame().scroll, 0);
   const bound = commands[0].record;
   assert.equal(bound.id, first.id);
   assert.equal(bound.url, first.primaryUrl);

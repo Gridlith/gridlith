@@ -180,6 +180,12 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         NSApp.isActive && window.isKeyWindow && window.firstResponder === field
     }
     var sendModifier: (Bool) -> Void = ReplyComposer.pushToTalk
+    var discardRecording: () -> Void = {
+        // Flow listens globally for Escape while its shortcut is held.
+        for pressed in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: pressed)?.post(tap: .cghidEventTap)
+        }
+    }
 
 
     override init() {
@@ -212,12 +218,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
     private var focused: Bool { editorFocused(window, field) }
     func stop() {
-        if (held || locked) && focused {
-            // Ask Flow to discard an interrupted recording before it can paste into another window.
-            for pressed in [true, false] {
-                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: pressed)?.post(tap: .cghidEventTap)
-            }
-        }
+        if held || locked { discardRecording() }
         startTimer?.invalidate(); startTimer = nil
         if held || locked { sendModifier(false) }
         held = false; locked = false; down = false; ignoreRelease = false; lastTap = nil

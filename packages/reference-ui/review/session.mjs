@@ -390,6 +390,7 @@ export function createSession(
       case 'record':
         if (!physical || !macControl || !item?.primaryUrl || event.pressed !== true || heldFrame) return;
         pending = null;
+        scroll = 0;
         draftTarget ??= { id: item.id, url: item.primaryUrl, key: randomUUID() };
         heldFrame = event.frameKey;
         macControl({ record: { ...draftTarget, pressed: true } });
