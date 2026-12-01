@@ -25,6 +25,8 @@ function docs(value, approved) {
   return url.href;
 }
 export function portfolioStore(config, dir = join(homedir(), 'Library', 'Application Support', 'Gridlith')) {
+  if (typeof process.getuid !== 'function')
+    throw Error('Local project registration requires POSIX file ownership.');
   const path = join(dir, 'portfolio.json');
   const defaultDocuments = config.docsUrl ? [config.docsUrl] : [];
   async function registrations() {

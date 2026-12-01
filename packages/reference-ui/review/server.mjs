@@ -26,7 +26,7 @@ async function createProject(settings) {
   return Object.assign(src, { dispatchDraft: createDraftDispatcher(src, settings) });
 }
 const portfolio =
-  config?.scope === 'project'
+  config?.scope === 'project' && typeof process.getuid === 'function'
     ? createPortfolio(config, {
         store: portfolioStore(config),
         createProject,
@@ -46,7 +46,7 @@ const clients = new Set();
 const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
-  ...(portfolio ? { dispatchDraft: portfolio.dispatchDraft } : {}),
+  ...(config?.scope === 'project' ? { dispatchDraft: source.dispatchDraft } : {}),
   macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
   changed: broadcast,

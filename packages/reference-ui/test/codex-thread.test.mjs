@@ -53,7 +53,9 @@ async function fixture(t, type = 'active') {
 }
 
 for (const type of ['active', 'idle'])
-  test(`confirmed reply uses the already-loaded ${type} chat`, async (t) => {
+  test(`confirmed reply uses the already-loaded ${type} chat`, {
+    skip: !process.getuid && 'native POSIX outbox',
+  }, async (t) => {
     const { source, intent, threadId, turnId, writes, root } = await fixture(t, type);
     assert.equal(intent.item.text, 'Which task should run next?');
     assert.equal(intent.item.projectId, `codex-project:${threadId}`);
@@ -76,7 +78,9 @@ for (const type of ['active', 'idle'])
     assert.equal(writes.length, 1);
   });
 
-test('unowned chat queues privately, claims once, then records the verified result', async (t) => {
+test('unowned chat queues privately, claims once, then records the verified result', {
+  skip: !process.getuid && 'native POSIX outbox',
+}, async (t) => {
   const { threadId, root, source, intent, writes } = await fixture(t, 'notLoaded');
   await assert.rejects(source.dispatchDraft({ ...intent, mode: 'agent' }), { code: 'DRAFT_NOT_SENT' });
   assert.equal((await source.dispatchDraft(intent)).status, 'queued');
@@ -98,7 +102,9 @@ test('unowned chat queues privately, claims once, then records the verified resu
   assert.deepEqual((await source.listSnapshot()).items[0].deliveryReceipt, { requestId, status: 'accepted' });
 });
 
-test('ambiguous direct writes never fall back to another send', async (t) => {
+test('ambiguous direct writes never fall back to another send', {
+  skip: !process.getuid && 'native POSIX outbox',
+}, async (t) => {
   const { root, threadId, registration, intent, connect } = await fixture(t);
   let attempts = 0;
   const source = createCodexThreadSource(registration, {
@@ -123,3 +129,7 @@ test('ambiguous direct writes never fall back to another send', async (t) => {
   assert.deepEqual(await listQueuedThreadMessages(threadId, root), []);
   assert.equal((await source.listSnapshot()).items[0].deliveryReceipt.status, 'unknown');
 });
+
+if (!process.getuid)
+  test('the Windows viewer refuses a POSIX-only chat outbox', async () =>
+    assert.rejects(listQueuedThreadMessages(randomUUID()), /POSIX/));
