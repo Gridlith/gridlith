@@ -436,7 +436,19 @@ export function createReviewSource(config) {
     return { items, completedIds, projects: [projectInfo] };
   }
   return {
-    ...(projectMode ? { listSnapshot } : {}),
+    ...(projectMode
+      ? {
+          listSnapshot,
+          async listProjects() {
+            const { request } = await authorized(true);
+            const rows = await request(`/api/companies/${company}/projects`);
+            requireValue(Array.isArray(rows), 'Project list unavailable.');
+            return rows
+              .filter((row) => row.companyId === company && label(row.name, 4096))
+              .map((row) => ({ id: pathId(row.id), name: row.name }));
+          },
+        }
+      : {}),
     async list() {
       if (projectMode) return (await listSnapshot()).items;
       const { request } = await authorized();

@@ -9,6 +9,13 @@
   <h1>Session matrix</h1>
   <p id="connection" role="status">Connecting…</p>
   <nav aria-label="Matrix controls" id="controls"></nav>
+  <details id="row-manager" hidden>
+    <summary>Manage rows</summary>
+    <label>Paperclip project <select id="row-project"></select></label>
+    <label>Mica document (optional) <select id="row-doc"></select></label>
+    <button id="row-add" type="button">Add project</button>
+    <p id="row-status" role="status"></p>
+  </details>
   <div class="workspace">
     <section aria-label="Task pads">
       <div class="surface">
