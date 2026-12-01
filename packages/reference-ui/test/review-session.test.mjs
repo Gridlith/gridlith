@@ -379,3 +379,42 @@ test('hardware dictation binds a draft to a selected destination and never submi
   assert.equal(s.frame().draft, undefined);
   s.cancelRecording();
 });
+
+test('a same-destination revision clears stale choices and preserves held dictation and its preview', async () => {
+  let item = {
+    id: 'task',
+    title: 'Review',
+    revision: '1',
+    text: 'Which option?',
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    options: [{ id: 'yes', label: 'Yes' }],
+  };
+  const commands = [];
+  const session = createSession({ list: async () => [item] }, { macControl: (c) => commands.push(c) });
+  await session.refresh();
+  const act = (event) => session.act({ frameKey: session.frame().frameKey, ...event }, true);
+  await act({ type: 'option', index: 0 });
+  const stale = session.frame().pending.nonce;
+  item = { ...item, revision: '2', title: 'New title' };
+  await session.refresh();
+  assert.equal(session.frame().pending, null);
+  await act({ type: 'confirm', nonce: stale });
+  const pressFrame = session.frame().frameKey;
+  await act({ type: 'record', pressed: true });
+  const bound = commands[0].record;
+  session.updateDraft({ ...bound, text: 'First words' });
+  item = { ...item, revision: '3', title: 'Revised title' };
+  await session.refresh();
+  assert.equal(commands.length, 1);
+  assert.equal(session.frame().draft.text, 'First words');
+  await act({ type: 'record', pressed: false, frameKey: pressFrame });
+  assert.deepEqual(commands[1], { record: { ...bound, pressed: false } });
+  session.updateDraft({ ...bound, text: 'Final words' });
+  item = { ...item, revision: '4', options: [] };
+  await session.refresh();
+  assert.equal(session.frame().draft.text, 'Final words');
+  item = { ...item, primaryUrl: 'https://github.com/example/project/pull/2' };
+  await session.refresh();
+  assert.equal(commands.at(-1).record.cancelled, true);
+  assert.equal(session.frame().draft, undefined);
+});

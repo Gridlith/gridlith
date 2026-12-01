@@ -73,11 +73,14 @@ export function createSession(
     draft = { id: selectedId, url: input.url, text: input.text };
     changed();
   }
+  function resetQuestion() {
+    pending = null;
+    scroll = optionPage = 0;
+  }
   function select(id) {
     cancelRecording();
     selectedId = id;
-    pending = null;
-    scroll = optionPage = 0;
+    resetQuestion();
   }
   const projectOf = (item) => item.projectId || 'questions';
   function groups() {
@@ -255,8 +258,8 @@ export function createSession(
           .concat([...available.values()]);
         if (!projects.some((p) => p.id === focusedProjectId)) focusedProjectId = null;
         if (!loaded) select(records[0]?.id || null);
-        else if (selectedId && (!selected() || identity(selected()) !== before))
-          select(selected()?.id || null);
+        else if (selectedId && !selected()) select(null);
+        else if (identity(selected()) !== before) resetQuestion();
         if (followed) followSelection();
         animate();
         loaded = true;
