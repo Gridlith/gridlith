@@ -74,6 +74,43 @@ export async function loadChatInventory(config, directory) {
   }
 }
 
+function withActivity(item, state) {
+  const source = item.inventorySource === 'codex' ? 'Codex' : 'ChatGPT';
+  return {
+    ...item,
+    text: `${source} · ${state}. Last updated ${item.updatedAt}.`,
+    revision: createHash('sha256')
+      .update(JSON.stringify([item.id, item.title, state, item.updatedAt]))
+      .digest('hex'),
+    status: statuses[state],
+    needsAttention: state === 'attention',
+  };
+}
+
+export async function applyCodexActivity(items, observe, now = Date.now) {
+  if (!observe) return items;
+  const ids = items.filter((item) => item.inventorySource === 'codex').map((item) => item.chatId);
+  if (!ids.length) return items;
+  let live;
+  try {
+    live = await observe(ids);
+  } catch {
+    return items;
+  }
+  if (!(live instanceof Map)) return items;
+  const time = now();
+  return items.map((item) => {
+    const signal = item.inventorySource === 'codex' ? live.get(item.chatId) : undefined;
+    return signal &&
+      ['working', 'idle', 'attention'].includes(signal.state) &&
+      Number.isFinite(signal.observedAt) &&
+      signal.observedAt <= time + 60000 &&
+      time - signal.observedAt <= freshness
+      ? withActivity(item, signal.state)
+      : item;
+  });
+}
+
 export function inventorySnapshot(inventory, pinned, registeredThreads, now = Date.now()) {
   if (!inventory) return { items: [], projects: [] };
   const observed = timestamp(inventory.observedAt);
@@ -119,9 +156,6 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
     }
     if (!pinnedNames.has(projectId)) projects.set(projectId, { id: projectId, name: projectName });
     const state = fresh ? chat.state : 'stale';
-    const revision = createHash('sha256')
-      .update(JSON.stringify([id, chat.title, state, chat.updatedAt]))
-      .digest('hex');
     const item = {
       id,
       chatId: chat.id,
@@ -130,15 +164,12 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
       projectId,
       projectName,
       title: chat.title,
-      text: `${chat.source === 'codex' ? 'Codex' : 'ChatGPT'} · ${state}. Last updated ${chat.updatedAt}.`,
-      revision,
-      status: statuses[state],
-      needsAttention: state === 'attention',
+      updatedAt: chat.updatedAt,
       priority: chat.priority === 'high' ? 'high' : 'regular',
       options: [],
     };
     item.sourceUrl = inventoryChatUrl(item);
-    items.push(item);
+    items.push(withActivity(item, state));
   }
   return { projects: [...projects.values()], items };
 }
