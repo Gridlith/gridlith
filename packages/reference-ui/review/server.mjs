@@ -50,6 +50,14 @@ const session = createSession(source, {
           : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)
     )
       return;
+    if (kind === 'closeTab') {
+      const targetPath = item.primaryUrl
+        ? /^\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/
+        : /^\/[a-z0-9][a-z0-9_-]{0,127}\/issues\/[a-z0-9][a-z0-9_-]{0,127}$/i;
+      if (nativeControls && url.href === raw && !url.search && !url.hash && targetPath.test(url.pathname))
+        sendMac({ closeFocusUrl: url.href });
+      return;
+    }
     if (nativeControls && kind === 'focus') return sendMac({ focusUrl: url.href });
     await new Promise((resolve, reject) =>
       execFile('/usr/bin/open', [url.href], { env: { PATH: '/usr/bin:/bin' } }, (error) =>

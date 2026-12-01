@@ -144,6 +144,14 @@ int main(void) {
         assert(!buttonColor(frame,27) && !actionFor(frame,maximum,0xb0,27,127));
         assert(buttonColor(frame,103));
         assert([actionFor(frame,maximum,0xb0,26,127)[@"type"] isEqual:@"focus"]);
+        NSMutableDictionary *closable=[item mutableCopy];
+        closable[@"canCloseTab"]=@YES;
+        frame[@"items"]=@[closable];
+        assert(buttonColor(frame,108)==122);
+        assert(([actionFor(frame,maximum,0xb0,108,127) isEqual:@{@"type":@"closeTab",@"frameKey":@"v1"}]));
+        assert(!actionFor(frame,maximum,0xb0,108,0));
+        frame[@"submitting"]=@YES;
+        assert(!buttonColor(frame,108) && !actionFor(frame,maximum,0xb0,108,127));
         puts("Push 2 frame, bulk transfer and action mapping passed.");
     }
 }
