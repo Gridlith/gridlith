@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
-import { inventoryChatUrl } from './chat-inventory.mjs';
+import { inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
@@ -422,7 +422,7 @@ export function createSession(
             (source.listSnapshot || !settled.has(identity(item)))
           );
         });
-        slots = reconcileQueue(slots, active, done, Date.now());
+        slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
         records = slots.filter((item) => !item.completing);
         for (const item of records) reconcileThreadReceipt(item);
         if (

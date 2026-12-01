@@ -56,11 +56,11 @@ test('explicit bindings group providers; native projects and the catchall follow
   assert.equal(result.items[0].projectName, 'Acme · Operations');
   assert.equal(result.items[0].sourceUrl, `codex://threads/${uuid(1)}`);
   assert.equal(result.items[1].sourceUrl, `https://chatgpt.com/c/${uuid(2)}`);
-  assert.notEqual(result.items[2].projectId, result.items[3].projectId);
+  assert.equal(result.items[2].projectId, result.items[3].projectId);
   assert.equal(result.items[4].projectId, result.items[5].projectId);
   assert.equal(result.items[5].projectName, 'Other chats');
   assert.equal(result.items[6].projectName, 'Board');
-  assert.equal(result.projects.length, 4);
+  assert.equal(result.projects.length, 3);
   assert.throws(() => inventorySnapshot(inventory([chat(1), chat(1)]), [], [], now));
 });
 
@@ -251,4 +251,88 @@ test('only validated visible Codex inventory IDs enter the live activity check a
     ),
     items,
   );
+});
+
+test('rank and recency move inventory within a mixed row without retargeting an old pad press', async () => {
+  const pr = (id) => ({ id, projectId: 'board', revision: 'r', title: id, text: '', options: [] });
+  const chats = [
+    chat(1),
+    chat(2, { state: 'working' }),
+    chat(3, { state: 'attention' }),
+    chat(4, { state: 'idle', updatedAt: '2026-01-09T00:00:00Z' }),
+    chat(5, { state: 'stale' }),
+  ];
+  const data = inventory(
+    chats,
+    chats.map(({ id, source }) => ({ id, source, project: { id: 'board', name: 'Board' } })),
+  );
+  data.observedAt = new Date().toISOString();
+  const board = { id: 'board', name: 'Board' };
+  const session = createSession(
+    {
+      listSnapshot: async () => {
+        const snapshot = inventorySnapshot(data, [board], []);
+        return { projects: [board], items: [pr('second PR'), ...snapshot.items, pr('first PR')] };
+      },
+    },
+    {},
+  );
+  await session.refresh();
+  const ids = () => session.frame().cells.map((c) => c.id);
+  const expected = [3, 2, 1, 4, 5].map((n) => `codex:${uuid(n)}`);
+  assert.deepEqual(ids(), ['second PR', 'first PR', ...expected]);
+  await session.act({ type: 'pad', row: 0, column: 3, frameKey: session.frame().frameKey });
+  const selected = session.frame().selectedId;
+  const stalePress = { type: 'pad', row: 0, column: 3, frameKey: session.frame().frameKey };
+  chats[1].state = 'stale';
+  await session.refresh();
+  assert.equal(session.frame().selectedId, selected);
+  assert.notEqual(ids()[3], selected);
+  await session.act(stalePress);
+  assert.equal(session.frame().selectedId, selected);
+  assert.deepEqual(ids().slice(0, 2), ['second PR', 'first PR']);
+});
+
+test('fresh inventory fills a pinned chat activity gap without replacing its direct reply identity', async () => {
+  const id = uuid(1),
+    thread = { threadId: id, title: 'Pinned' },
+    projectId = `codex-project:${id}`;
+  let nativeStatus = 'stale';
+  const data = inventory([chat(1, { state: 'working' })]);
+  data.observedAt = new Date().toISOString();
+  const source = createPortfolio(scope, {
+    store: { load: async () => ({ projects: [], threads: [thread] }), loadInventory: async () => data },
+    createProject: () => ({
+      listSnapshot: async () => ({ projects: [{ id: 'board', name: 'Board' }], items: [] }),
+    }),
+    createThread: () => ({
+      listSnapshot: async () => ({
+        projects: [{ id: projectId, name: thread.title }],
+        items: [
+          {
+            id: `codex:${id}`,
+            threadId: id,
+            sourceKind: 'codex-thread',
+            projectId,
+            title: thread.title,
+            text: 'Registered',
+            revision: 'direct-r1',
+            sourceUrl: `codex://threads/${id}`,
+            options: [],
+            status: nativeStatus,
+          },
+        ],
+      }),
+    }),
+  });
+  const result = await source.listSnapshot();
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].sourceKind, 'codex-thread');
+  assert.equal(result.items[0].revision, 'direct-r1');
+  assert.equal(result.items[0].status, 'running');
+  nativeStatus = 'idle';
+  assert.equal((await source.listSnapshot()).items[0].status, 'idle');
+  nativeStatus = 'stale';
+  data.observedAt = time;
+  assert.equal((await source.listSnapshot()).items[0].status, 'stale');
 });
