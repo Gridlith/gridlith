@@ -216,3 +216,29 @@ test('a definite provider refusal permits a fresh confirmation; ambiguous replie
     }
   }
 });
+
+test('a terminal parent accepts both routes until the tracking marker is cleared', async () => {
+  const { source, parent, posts, claim } = fixture();
+  const originalDescription = parent.description;
+  parent.status = 'done';
+  parent.description += '\ngridlith-track-until-closed';
+  const [item] = (await source.listSnapshot()).items;
+  let comments = 0;
+  const dispatch = createDraftDispatcher(source, config, {
+    claim,
+    token: async () => 'sample',
+    fetch: async (_url, options) => {
+      if (!options.method) return Response.json({ html_url: url, number: 15, state: 'open' });
+      comments++;
+      return Response.json({ id: 17, html_url: `${url}#issuecomment-17`, body: text }, { status: 201 });
+    },
+  });
+  const send = (mode) => dispatch({ mode, item, text, requestId: randomUUID() });
+  assert.deepEqual(await send('agent'), { receiptId: 'subtask' });
+  assert.deepEqual(await send('comment'), { receiptId: '17' });
+
+  parent.description = originalDescription;
+  for (const mode of ['agent', 'comment']) await assert.rejects(send(mode), { code: 'DRAFT_NOT_SENT' });
+  assert.equal(posts.length, 1);
+  assert.equal(comments, 1);
+});

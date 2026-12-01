@@ -463,7 +463,7 @@ export function createReviewSource(config) {
       const parent = await readTask(request, pathId(item.id));
       const url = importedPullRequest(parent.description);
       requireValue(
-        url && url === item.primaryUrl && openIssueStatuses.has(parent.status),
+        url && url === item.primaryUrl && (openIssueStatuses.has(parent.status) || tracksOpenPR(parent)),
         'The selected PR changed.',
       );
       if (mode === 'comment') return { url };
