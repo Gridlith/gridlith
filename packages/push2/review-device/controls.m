@@ -35,8 +35,11 @@ uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed) {
             uint16_t color = high ? 127 : regularRed;
             return [cell[@"unread"] boolValue] ? (high ? HighBlink : RegularBlink) | color : color;
         }
+        if ([cell[@"status"] isEqual:@"running"]) return RunningBlue;
+        if ([cell[@"status"] isEqual:@"idle"]) return 126;
+        if ([cell[@"status"] isEqual:@"stale"]) return 124;
         if ([cell[@"id"] isEqual:frame[@"selectedId"]]) return 122;
-        NSDictionary *colors = @{@"blocked":@127, @"failed":@127, @"running":@125, @"done":@126, @"review":@123};
+        NSDictionary *colors = @{@"blocked":@127, @"failed":@127, @"done":@126, @"review":@123};
         return (uint8_t)[(colors[cell[@"status"] ?: @""] ?: @124) intValue];
     }
     return 0;
