@@ -574,6 +574,7 @@ export function createSession(
       case 'attention':
         attentionOnly = !attentionOnly;
         select(null);
+        restoreProjectView();
         break;
       case 'bank':
         bank = Math.max(0, Math.min(layout().banks - 1, bank + delta));

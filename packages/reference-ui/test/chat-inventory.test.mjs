@@ -426,30 +426,32 @@ test('Active keeps enrolled rows, counts real activity and retains a selected ch
   assert.equal(session.frame().activeChatsOnly, true);
 });
 
-test('hiding an idle-only focused group returns to the project matrix', async () => {
-  const data = inventory([chat(1)]);
-  const session = createSession(
-    {
-      listSnapshot: async () => {
-        const snapshot = inventorySnapshot(data, [], [], now);
-        return { ...snapshot, projects: [{ id: 'main', name: 'Pull requests' }, ...snapshot.projects] };
+for (const filter of ['toggleChatView', 'attention']) {
+  test(`hiding an idle-only focused group with ${filter} returns to the project matrix`, async () => {
+    const data = inventory([chat(1)]);
+    const session = createSession(
+      {
+        listSnapshot: async () => {
+          const snapshot = inventorySnapshot(data, [], [], now);
+          return { ...snapshot, projects: [{ id: 'main', name: 'Pull requests' }, ...snapshot.projects] };
+        },
       },
-    },
-    {},
-  );
-  const act = (type, fields = {}) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
-  await session.refresh();
-  assert.equal(session.frame().selectedId, null);
-  await act('toggleChatView');
-  await act('project', { row: 1 });
-  assert.equal(session.frame().rows[0].name, 'Other chats');
-  await act('toggleChatView');
-  assert.equal(session.frame().focusedProjectId, null);
-  assert.deepEqual(
-    session.frame().rows.map((r) => r.name),
-    ['Pull requests'],
-  );
-});
+      {},
+    );
+    const act = (type, fields = {}) => session.act({ type, ...fields, frameKey: session.frame().frameKey });
+    await session.refresh();
+    assert.equal(session.frame().selectedId, null);
+    await act('toggleChatView');
+    await act('project', { row: 1 });
+    assert.equal(session.frame().rows[0].name, 'Other chats');
+    await act(filter);
+    assert.equal(session.frame().focusedProjectId, null);
+    assert.deepEqual(
+      session.frame().rows.map((r) => r.name),
+      ['Pull requests'],
+    );
+  });
+}
 
 test('a view toggle preserves an enrolled thread draft and the original physical Record release', async () => {
   const id = uuid(0);
