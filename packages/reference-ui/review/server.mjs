@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
 import { inventoryChatUrl } from './chat-inventory.mjs';
+import { createCodexActivityObserver } from './codex-activity.mjs';
 import { createCodexThreadSource } from './codex-thread.mjs';
 import { createDemo } from './demo.mjs';
 import { createPortfolio, portfolioStore } from './portfolio.mjs';
@@ -32,6 +33,7 @@ const portfolio =
         store: portfolioStore(config),
         createProject,
         createThread: createCodexThreadSource,
+        observeCodex: createCodexActivityObserver(),
       })
     : null;
 const source = portfolio || (config ? await createProject(config) : createDemo());
