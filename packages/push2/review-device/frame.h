@@ -7,6 +7,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maxScroll, uint8_t status
 enum { HighBlink = 0xE00, RegularBlink = 0xF00 };
 uint8_t buttonColor(NSDictionary *frame, uint8_t cc);
 uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed);
+NSDictionary *selectedDraft(NSDictionary *frame);
 NSDictionary *selectedItem(NSDictionary *frame);
 NSString *stringField(id value);
 

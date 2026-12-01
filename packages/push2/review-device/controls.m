@@ -9,6 +9,11 @@ NSDictionary *selectedItem(NSDictionary *frame) {
     return nil;
 }
 
+NSDictionary *selectedDraft(NSDictionary *frame) {
+    NSDictionary *draft = [frame[@"draft"] isKindOfClass:NSDictionary.class] ? frame[@"draft"] : nil;
+    return [draft[@"id"] isEqual:frame[@"selectedId"]] ? draft : nil;
+}
+
 static NSDictionary *cellForNote(NSDictionary *frame, uint8_t note) {
     NSInteger row = 7-(note-36)/8, column = (note-36)%8;
     for (NSDictionary *cell in frame[@"cells"])
@@ -55,7 +60,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         return 0;
     }
     switch (cc) {
-        case RecordCC: return [item[@"canFocus"] boolValue] ? 127 : 0;
+        case RecordCC: return [item[@"canRecord"] boolValue] ? 127 : 0;
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
         case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
         case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
@@ -66,7 +71,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
         case 63: return (page+1)*6 < options.count ? 127 : 0;
         case 102: return [frame[@"attentionOnly"] boolValue] ? 126 : 123;
         case 27: return [frame[@"canNext"] boolValue] ? 122 : 0;
-        case 109: return stringField(pending[@"nonce"]).length ? 126 : 0;
+        case 109: return !selectedDraft(frame) && stringField(pending[@"nonce"]).length ? 126 : 0;
         default: return 0;
     }
 }
@@ -86,7 +91,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
         out[@"column"] = @((key - 36) % 8);
     } else if (status != 0xb0) return nil;
     else if (key == MasterScrollCC) {
-        if (![selectedItem(frame)[@"canFocus"] boolValue] || [frame[@"submitting"] boolValue]) return nil;
+        if (![selectedItem(frame)[@"canRecord"] boolValue] || [frame[@"submitting"] boolValue]) return nil;
         out[@"type"] = @"pageScroll"; out[@"delta"] = @(value <= 63 ? value : value-128);
     } else if (key == ReviewScrollCC) {
         NSInteger before = [frame[@"scroll"] integerValue], delta = value <= 63 ? value : value - 128;

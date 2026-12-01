@@ -164,7 +164,7 @@ int main(void) {
         feed(up,3,155,5);
         feed(down,3,156,5);
         NSDictionary *gestureFrame=@{@"frameKey":@"gesture",@"selectedId":@"T1",
-            @"items":@[@{@"id":@"T1",@"canFocus":@YES}]};
+            @"items":@[@{@"id":@"T1",@"canFocus":@YES,@"canRecord":@YES}]};
         const uint8_t turn[]={0xb0,79,3}, left[]={0xb0,79,127};
         const uint8_t recordDown[]={0xb0,86,127}, recordUp[]={0xb0,86,0};
         shown=gestureFrame;

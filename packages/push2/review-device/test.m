@@ -102,6 +102,14 @@ int main(void) {
         NSString *longDraft=@"First line\n2\n3\n4\n5\n6\nFinal wording";
         NSDictionary *draft=@{@"id":item[@"id"],@"url":@"https://example.test/review/1",@"text":longDraft};
         shortFrame[@"draft"]=draft;
+        assert(!actionFor(shortFrame,0,0xb0,79,1) && !buttonColor(shortFrame,86));
+        assert(!actionFor(shortFrame,0,0xb0,86,127)); // Focus alone cannot record or scroll a PR.
+        shortFrame[@"pending"]=@{@"nonce":@"stale",@"label":@"Other action"};
+        assert(!buttonColor(shortFrame,109) && !actionFor(shortFrame,0,0xb0,109,127));
+        NSData *withStaleAnswer=renderFrame(shortFrame,&maxAgain);
+        shortFrame[@"pending"]=NSNull.null;
+        assert([withStaleAnswer isEqual:renderFrame(shortFrame,&maxAgain)]);
+
         NSData *preview=renderFrame(shortFrame,&maxAgain);
         assert(maxAgain>=2 && ![preview isEqual:withoutAnswer]);
         shortFrame[@"scroll"]=@(maxAgain);

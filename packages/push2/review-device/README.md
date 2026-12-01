@@ -8,8 +8,8 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | Lit pad                             | Inspect its task. The screen shows the task title, question or update and current result. |
 | Rightmost encoder above the display | Scroll the title, question and selected answer together across six lines.                 |
-| Master volume encoder | Send relative page scroll steps for the selected task’s focus window. |
-| Record | Send the press and release for the selected task. A lost connection cancels a held gesture. |
+| Master volume encoder | Scroll the selected GitHub pull request when the native host enables recording controls. |
+| Record | Send the press and release for an eligible GitHub pull request. A lost connection cancels a held gesture. |
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.     |
 | Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).               |
 | First two buttons above the display | Filter for attention (first) or open the selected document (second).                      |

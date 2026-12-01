@@ -386,7 +386,7 @@ static bool validFrame(id frame) {
     for (id item in frame[@"items"]) {
         if (![item isKindOfClass:NSDictionary.class] || !stringField(item[@"id"]).length
             || ![item[@"options"] isKindOfClass:NSArray.class]) return false;
-        for (id flag in @[item[@"canFocus"] ?: @NO,item[@"canDocs"] ?: @NO])
+        for (id flag in @[item[@"canFocus"] ?: @NO,item[@"canDocs"] ?: @NO,item[@"canRecord"] ?: @NO])
             if (![flag isKindOfClass:NSNumber.class]) return false;
         for (id option in item[@"options"])
             if (![option isKindOfClass:NSDictionary.class] || !stringField(option[@"label"]).length) return false;

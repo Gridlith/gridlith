@@ -60,7 +60,8 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     if (!ctx) return nil;
     bar(ctx,0,Height,0.025,0.04,0.06);
     NSDictionary *item = selectedItem(frame);
-    NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
+    NSDictionary *draft=selectedDraft(frame);
+    NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
     NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", @"", pending ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
@@ -70,8 +71,6 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)MAX(1,[frame[@"pages"] integerValue])];
     lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
     bar(ctx,19,1,.13,.29,.34);
-    NSDictionary *draft=[frame[@"draft"] isKindOfClass:NSDictionary.class] ? frame[@"draft"] : nil;
-    if (!item || ![draft[@"id"] isEqual:item[@"id"]]) draft=nil;
     NSString *title = draft ? @"Draft comment" : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
