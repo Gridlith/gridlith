@@ -6,7 +6,15 @@ import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
   source,
-  { openLink, macControl, dispatchDraft, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+  {
+    openLink,
+    macControl,
+    dispatchDraft,
+    changed = () => {},
+    viewed = new Set(),
+    onViewed = () => {},
+    onAttentionCleared = () => {},
+  },
 ) {
   let draftTarget, heldFrame, draft;
   let slots = [],
@@ -422,6 +430,14 @@ export function createSession(
             (source.listSnapshot || !settled.has(identity(item)))
           );
         });
+        // An enrolled conversation can ask again without changing its text revision.
+        // Only confirmed activity clears a prior read. An unavailable observation is inconclusive.
+        for (const item of active) {
+          if (directThread(item) && !needsAttention(item) && ['running', 'idle'].includes(item.status)) {
+            const key = viewKey(item);
+            if (viewed.delete(key)) onAttentionCleared(key);
+          }
+        }
         slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
         records = slots.filter((item) => !item.completing);
         for (const item of records) reconcileThreadReceipt(item);
