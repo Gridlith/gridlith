@@ -63,15 +63,15 @@ export function createSession(
     createHash('sha256')
       .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
       .digest('hex');
-  function releaseComposer(clearDraft = false) {
+  function cancelRecording(clearDraft = false) {
     if (draftTarget)
       macControl({
         record: { ...draftTarget, pressed: false, cancelled: true, ...(clearDraft && { clearDraft }) },
       });
     draftTarget = heldFrame = undefined;
   }
-  function cancelRecording() {
-    releaseComposer();
+  function discardDraft() {
+    cancelRecording();
     draft = undefined;
   }
   const canChangeDraftMode = () => !submitting && ['editing', 'failed'].includes(draft?.status);
@@ -147,7 +147,7 @@ export function createSession(
         deliveryStatus.set(deliveryKey(item), message);
       }
       if (draft?.nonce === intent.nonce) {
-        if (status === 'sent') releaseComposer(true);
+        if (status === 'sent') cancelRecording(true);
         draft = { ...intent, status, nonce: randomUUID(), canConfirm: status === 'failed' };
         notice = message;
       }
@@ -161,7 +161,8 @@ export function createSession(
     scroll = optionPage = 0;
   }
   function select(id) {
-    cancelRecording();
+    if (id === selectedId) return;
+    discardDraft();
     selectedId = id;
     resetQuestion();
   }
@@ -333,7 +334,7 @@ export function createSession(
           (draftTarget && selected()?.primaryUrl !== draftTarget.url) ||
           (draft && selected()?.primaryUrl !== draft.url)
         )
-          cancelRecording();
+          discardDraft();
         else if (
           draft &&
           (draft.revision !== selected().revision ||
@@ -459,7 +460,7 @@ export function createSession(
         if (!Number.isInteger(event.index) || event.index < 0 || event.index >= 6) return;
         const opt = item?.options[optionPage * 6 + event.index];
         if (opt && pending?.optionId !== opt.id) {
-          cancelRecording();
+          discardDraft();
           markViewed(item);
           scroll = 0;
           pending = {
@@ -474,14 +475,14 @@ export function createSession(
         break;
       }
       case 'cancel':
-        cancelRecording();
+        discardDraft();
         scroll = 0;
         pending = null;
         break;
       case 'draftEdit':
         if (!item?.primaryUrl || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
           return;
-        releaseComposer();
+        cancelRecording();
         if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
         if (!draft) scroll = 0;
         editDraft(item, event.text);

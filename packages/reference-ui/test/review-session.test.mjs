@@ -578,3 +578,41 @@ test('a rejected message can switch destination only through a new preview and c
   await act('draftMode', { mode: 'agent' });
   assert.equal(session.frame().draft.mode, 'comment');
 });
+
+test('device retries and pressing the selected pad preserve the reviewed web draft', async () => {
+  const { session, act } = await draftSession(() => assert.fail('unexpected delivery'));
+  await act('draftEdit', { text: 'Please keep the branch.' });
+  await act('draftMode', { mode: 'comment' });
+  await act('scroll', { delta: 1 });
+  const before = session.frame();
+  session.cancelRecording();
+  session.cancelRecording();
+  await act('pad', { row: 0, column: 0 });
+  assert.deepEqual(session.frame().draft, before.draft);
+  assert.equal(session.frame().scroll, before.scroll);
+  await act('cancel');
+  assert.equal(session.frame().draft, undefined);
+  await act('draftConfirm', { nonce: before.draft.nonce });
+});
+
+test('interrupting device capture preserves preview but rejects late native text', async () => {
+  const { item } = await draftSession();
+  const commands = [];
+  const session = createSession({ list: async () => [item] }, { macControl: (cmd) => commands.push(cmd) });
+  await session.refresh();
+  const press = () =>
+    session.act({ type: 'record', pressed: true, frameKey: session.frame().frameKey }, true);
+  await press();
+  const first = commands[0].record;
+  session.updateDraft({ ...first, text: 'Original' });
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey }, true);
+  assert.equal(commands.length, 1);
+  session.updateDraft({ ...first, text: 'Second sentence' });
+  const preview = session.frame().draft;
+  session.cancelRecording();
+  assert.deepEqual(commands.at(-1).record, { ...first, pressed: false, cancelled: true });
+  session.updateDraft({ ...first, text: 'Late paste' });
+  assert.deepEqual(session.frame().draft, preview);
+  await press();
+  assert.notEqual(commands.at(-1).record.key, first.key);
+});
