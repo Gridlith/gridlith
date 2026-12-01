@@ -51,3 +51,9 @@ The native window displays **Mac input** and **Wispr** status. Click **Accessibi
 **Close tab** closes the Chrome tab last selected by Focus for that destination, including a background tab or one moved to another normal window. Without a remembered tab, Gridlith requires a unique matching tab in the current Chrome profile. If the target cannot be verified, press Focus and try again.
 
 GitHub review links use Chrome. Paperclip issue links use the default browser, with tab reuse and Close tab available when Chrome is the default. Closing the tab leaves the source issue or pull request open.
+
+### Register rows and reply to a Codex thread
+
+Use **Manage rows…** in the Gridlith menu or Settings to open the row picker for the current portfolio. Add the projects and thread destinations you want on the matrix there.
+
+On a thread pad, **Focus** opens that exact conversation in the Codex desktop app. Hold **Record** to dictate or enter a message in Session matrix. **Reply to thread** shows the conversation destination and exact wording. Press the upper-right **Confirm** to submit. **Queued for thread** means the reply is waiting for delivery. **Delivered to thread** appears after the thread connection acknowledges it.

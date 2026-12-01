@@ -39,7 +39,16 @@ export function createSession(
     };
     notice = `Answer recorded: ${intent.label}`;
   }
-  const focusTarget = (item) => item?.primaryUrl || item?.sourceUrl;
+  const directThread = (item) => item?.sourceKind === 'codex-thread';
+  const threadUrl = (item) =>
+    typeof item.sourceUrl === 'string' &&
+    item.sourceUrl.length === 'codex://threads/'.length + 36 &&
+    /^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.sourceUrl)
+      ? item.sourceUrl
+      : undefined;
+  const focusTarget = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl);
+  const draftTargetUrl = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl);
+  const canCloseTab = (item) => !!macControl && !directThread(item) && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
   const viewKey = (item) =>
@@ -58,8 +67,48 @@ export function createSession(
   }
   const deliveryStatus = new Map();
   const delivered = new Map();
-  const deliveryKey = (item) => JSON.stringify([item.id, item.primaryUrl]);
-  const destinationOf = (item, mode) => (mode === 'agent' ? item.agentDestination || '' : item.primaryUrl);
+  const deliveryKey = (item) => JSON.stringify([item.id, draftTargetUrl(item)]);
+  const destinationOf = (item, mode) => {
+    if (mode === 'thread') return item.threadDestination || item.agentDestination || '';
+    return mode === 'comment' ? item.primaryUrl : item.agentDestination || '';
+  };
+  const threadMessages = {
+    queued: 'Queued for thread',
+    accepted: 'Delivered to thread',
+    unknown: 'Thread delivery unverified. Check the conversation before sending another message.',
+  };
+  function threadReceipt(item) {
+    const receipt = item.deliveryReceipt;
+    if (
+      directThread(item) &&
+      typeof receipt?.requestId === 'string' &&
+      Object.hasOwn(threadMessages, receipt.status)
+    )
+      return {
+        requestId: receipt.requestId,
+        status: receipt.status,
+        message: threadMessages[receipt.status],
+      };
+  }
+  function reconcileThreadReceipt(item) {
+    const receipt = threadReceipt(item);
+    if (!receipt) return;
+    const key = deliveryKey(item);
+    const local = deliveryStatus.get(key);
+    if (local && (local.requestId !== receipt.requestId || local.status === 'sent')) return;
+    const status = receipt.status === 'accepted' ? 'sent' : receipt.status;
+    if (local?.status === 'unknown' && status === 'queued') return;
+    // A staged edit or a newer intent can coexist with an earlier provider receipt.
+    if (local) deliveryStatus.set(key, { ...local, status, message: receipt.message });
+    if (
+      draft?.id === item.id &&
+      draft.url === draftTargetUrl(item) &&
+      draft.requestId === receipt.requestId
+    ) {
+      draft = { ...draft, status };
+      delivered.set(draftKey(draft), status);
+    }
+  }
   const draftKey = (value) =>
     createHash('sha256')
       .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
@@ -75,9 +124,10 @@ export function createSession(
     cancelRecording();
     draft = undefined;
   }
-  const canChangeDraftMode = () => !submitting && ['editing', 'failed'].includes(draft?.status);
-  function editDraft(item, text, mode = draft?.mode || 'agent') {
-    if (!item?.primaryUrl || typeof text !== 'string' || Buffer.byteLength(text) > 12288) return;
+  const canChangeDraftMode = () =>
+    !submitting && draft?.mode !== 'thread' && ['editing', 'failed'].includes(draft?.status);
+  function editDraft(item, text, mode = directThread(item) ? 'thread' : draft?.mode || 'agent') {
+    if (!draftTargetUrl(item) || typeof text !== 'string' || Buffer.byteLength(text) > 12288) return;
     const destination = destinationOf(item, mode);
     if (
       draft?.text === text &&
@@ -86,7 +136,14 @@ export function createSession(
       draft.revision === item.revision
     )
       return;
-    const value = { id: item.id, revision: item.revision, url: item.primaryUrl, text, mode, destination };
+    const value = {
+      id: item.id,
+      revision: item.revision,
+      url: draftTargetUrl(item),
+      text,
+      mode,
+      destination,
+    };
     const status = delivered.get(draftKey(value)) || 'editing';
     draft = {
       ...value,
@@ -101,7 +158,7 @@ export function createSession(
       !draftTarget ||
       input?.key !== draftTarget.key ||
       input.id !== selectedId ||
-      input.url !== selected()?.primaryUrl ||
+      input.url !== draftTargetUrl(selected()) ||
       submitting ||
       Date.now() >= freshUntil
     )
@@ -121,7 +178,7 @@ export function createSession(
         !item ||
         draft?.nonce !== intent.nonce ||
         item.id !== intent.id ||
-        item.primaryUrl !== intent.url ||
+        draftTargetUrl(item) !== intent.url ||
         item.revision !== intent.revision ||
         destinationOf(item, intent.mode) !== intent.destination
       ) {
@@ -133,13 +190,27 @@ export function createSession(
       changed();
       let status, message;
       try {
-        await dispatchDraft({ mode: intent.mode, item, text: intent.text, requestId: intent.nonce });
-        status = 'sent';
-        message = intent.mode === 'agent' ? 'Sent to agent' : 'Comment posted';
+        const result = await dispatchDraft({
+          mode: intent.mode,
+          item,
+          text: intent.text,
+          requestId: intent.nonce,
+        });
+        if (intent.mode === 'thread') {
+          if (!['queued', 'accepted'].includes(result?.status)) throw Error('Unrecognized thread receipt.');
+          status = result.status === 'queued' ? 'queued' : 'sent';
+          message = threadMessages[result.status];
+        } else {
+          status = 'sent';
+          message = intent.mode === 'agent' ? 'Sent to agent' : 'Comment posted';
+        }
       } catch (error) {
         if (error?.code === 'DRAFT_NOT_SENT') {
           status = 'failed';
-          message = 'Message was not sent. Check access or choose another destination, then confirm again.';
+          message =
+            intent.mode === 'thread'
+              ? 'Reply was not sent. Check the thread connection, then confirm again.'
+              : 'Message was not sent. Check access or choose another destination, then confirm again.';
         } else {
           status = 'unknown';
           message = 'Delivery unverified. Check the destination before sending another message.';
@@ -147,11 +218,17 @@ export function createSession(
       }
       if (status !== 'failed') {
         delivered.set(draftKey(intent), status);
-        deliveryStatus.set(deliveryKey(item), message);
+        deliveryStatus.set(deliveryKey(item), { requestId: intent.nonce, status, message });
       }
       if (draft?.nonce === intent.nonce) {
-        if (status === 'sent') cancelRecording(true);
-        draft = { ...intent, status, nonce: randomUUID(), canConfirm: status === 'failed' };
+        if (status === 'sent' || status === 'queued') cancelRecording(true);
+        draft = {
+          ...intent,
+          status,
+          requestId: intent.nonce,
+          nonce: randomUUID(),
+          canConfirm: status === 'failed',
+        };
         notice = message;
       }
     } finally {
@@ -246,10 +323,11 @@ export function createSession(
         options: item.options,
         project: item.projectName || item.projectId || 'Questions',
         canFocus: !!focusTarget(item),
-        canCloseTab: !!macControl && !!focusTarget(item),
-        canRecord: !!macControl && !!item.primaryUrl,
-        canDraft: !!item.primaryUrl,
-        deliveryStatus: deliveryStatus.get(deliveryKey(item)),
+        canCloseTab: canCloseTab(item),
+        canRecord: !!macControl && !!draftTargetUrl(item),
+        ...(directThread(item) && { sourceKind: item.sourceKind }),
+        canDraft: !!draftTargetUrl(item),
+        deliveryStatus: deliveryStatus.get(deliveryKey(item))?.message || threadReceipt(item)?.message,
         canDocs: !!item.docsUrl,
       }));
     const key = JSON.stringify([
@@ -339,9 +417,10 @@ export function createSession(
         });
         slots = reconcileQueue(slots, active, done, Date.now());
         records = slots.filter((item) => !item.completing);
+        for (const item of records) reconcileThreadReceipt(item);
         if (
-          (draftTarget && selected()?.primaryUrl !== draftTarget.url) ||
-          (draft && selected()?.primaryUrl !== draft.url)
+          (draftTarget && draftTargetUrl(selected()) !== draftTarget.url) ||
+          (draft && draftTargetUrl(selected()) !== draft.url)
         )
           discardDraft();
         else if (
@@ -489,10 +568,10 @@ export function createSession(
         pending = null;
         break;
       case 'draftEdit':
-        if (!item?.primaryUrl || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
+        if (!draftTargetUrl(item) || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
           return;
         cancelRecording();
-        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
+        if (['sent', 'queued', 'unknown'].includes(draft?.status)) draft = undefined;
         if (!draft) scroll = 0;
         editDraft(item, event.text);
         break;
@@ -504,29 +583,35 @@ export function createSession(
       case 'draftConfirm':
         return confirmDraft(event);
       case 'pageScroll':
-        if (item?.primaryUrl && macControl && Number.isInteger(event.delta) && event.delta) {
+        if (
+          !directThread(item) &&
+          item?.primaryUrl &&
+          macControl &&
+          Number.isInteger(event.delta) &&
+          event.delta
+        ) {
           macControl({
             pageScroll: { url: item.primaryUrl, delta: Math.max(-63, Math.min(63, event.delta)) },
           });
         }
         return;
       case 'record':
-        if (!physical || !macControl || !item?.primaryUrl || event.pressed !== true || heldFrame) return;
+        if (!physical || !macControl || !draftTargetUrl(item) || event.pressed !== true || heldFrame) return;
         pending = null;
         scroll = 0;
-        if (draft?.status === 'sent' || draft?.status === 'unknown') draft = undefined;
-        draftTarget ??= { id: item.id, url: item.primaryUrl, key: randomUUID() };
+        if (['sent', 'queued', 'unknown'].includes(draft?.status)) draft = undefined;
+        draftTarget ??= { id: item.id, url: draftTargetUrl(item), key: randomUUID() };
         heldFrame = event.frameKey;
         macControl({ record: { ...draftTarget, pressed: true } });
         break;
       case 'closeTab':
-        if (macControl && focusTarget(item)) await openLink(item, 'closeTab');
+        if (canCloseTab(item)) await openLink(item, 'closeTab');
         return;
       case 'focus':
       case 'docs':
-        if (item) {
+        if (item && (event.type === 'docs' || focusTarget(item))) {
           await openLink(item, event.type);
-          if (event.type === 'focus' && (item.primaryUrl || item.sourceUrl)) markViewed(item);
+          if (event.type === 'focus') markViewed(item);
         }
         break;
       case 'confirm': {

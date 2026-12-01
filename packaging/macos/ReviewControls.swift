@@ -17,6 +17,14 @@ struct GitHubReview: Equatable {
     }
 }
 
+// Codex thread links have no query, fragment, credentials or secondary path.
+func codexThreadURL(_ raw: String) -> URL? {
+    let prefix = "codex://threads/"
+    guard raw.hasPrefix(prefix), let id = UUID(uuidString: String(raw.dropFirst(prefix.count))),
+          raw == prefix + id.uuidString.lowercased() else { return nil }
+    return URL(string: raw)
+}
+
 func paperclipIssueURL(_ raw: String, origin: String?) -> URL? {
     guard let origin, let base = URLComponents(string: origin), var c = URLComponents(string: raw),
           let host = c.host, host.lowercased() == base.host?.lowercased(),
@@ -215,7 +223,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private var activeID: String?
     private var activeKey: String?
     private var wireURL: String?
-    private var review: GitHubReview?
+    private let guide = NSTextField(wrappingLabelWithString: "")
     private var drafts: [String:String] = [:]
     private var held = false
     private var locked = false
@@ -255,7 +263,6 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         let container = NSView()
         let scroller = NSScrollView()
         scroller.hasVerticalScroller = true
-        let guide = NSTextField(wrappingLabelWithString: "On Push or in Session matrix, choose Ask agent or Post comment. Check the destination and wording, then press Confirm.")
         guide.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         guide.textColor = .secondaryLabelColor
         for view in [scroller, guide] {
@@ -305,7 +312,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         held = false; locked = false; down = false; ignoreRelease = false; lastTap = nil
     }
     func reset() {
-        stop(); window.orderOut(nil); drafts.removeAll(); activeID = nil; activeKey = nil; wireURL = nil; review = nil; field.string = ""
+        stop(); window.orderOut(nil); drafts.removeAll(); activeID = nil; activeKey = nil; wireURL = nil; field.string = ""
     }
     func windowWillClose(_ notification: Notification) { stop() }
     func windowDidResignKey(_ notification: Notification) { stop() }
@@ -318,20 +325,22 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
             report("Reply draft exceeds 12 KiB. Shorten it to preview on Push.")
             return
         }
-        window.title = "Message draft · " + (review?.url.path ?? "")
+        window.title = "Message draft · " + (GitHubReview(url)?.url.path ?? url)
         drafts[id + " " + url] = value
         changed(id, url, key, value)
     }
-    func record(id: String, review: GitHubReview, url: String, key: String, pressed: Bool, cancelled: Bool, clearDraft: Bool = false) {
+    func record(id: String, url: String, key: String, pressed: Bool, cancelled: Bool, clearDraft: Bool = false) {
+        let github = GitHubReview(url)
+        guard github != nil || codexThreadURL(url) != nil else { return }
         if cancelled {
-            if activeID == id && self.review == review && wireURL == url && activeKey == key {
+            if activeID == id && wireURL == url && activeKey == key {
                 stop(); activeKey = nil; window.orderOut(nil)
                 if clearDraft { drafts.removeValue(forKey: id + " " + url); field.string = "" }
             }
             return
         }
         if !pressed {
-            guard activeID == id, self.review == review, wireURL == url, activeKey == key, down else { return }
+            guard activeID == id, wireURL == url, activeKey == key, down else { return }
             down = false; startTimer?.invalidate(); startTimer = nil
             if ignoreRelease { ignoreRelease = false; return }
             if held {
@@ -342,12 +351,15 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
             return
         }
         guard !down else { return }
-        if activeID != id || self.review != review || activeKey != key || wireURL != url {
-            stop(); activeID = id; self.review = review; activeKey = key; wireURL = url
+        if activeID != id || activeKey != key || wireURL != url {
+            stop(); activeID = id; activeKey = key; wireURL = url
             field.string = drafts[id + " " + url] ?? ""
             if !field.string.isEmpty { changed(id, url, key, field.string) }
         }
-        window.title = "Message draft · " + review.url.path
+        window.title = "Message draft · " + (github?.url.path ?? url)
+        guide.stringValue = github == nil
+            ? "Review the thread destination and exact wording on Push or in Session matrix, then press Confirm to reply."
+            : "On Push or in Session matrix, choose Ask agent or Post comment. Check the destination and wording, then press Confirm."
         present(window, field)
         if let error = canDictate() { report(error); return }
         report("Reply draft open. Hold Record to dictate or double-tap to lock.")

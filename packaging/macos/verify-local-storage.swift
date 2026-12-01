@@ -191,7 +191,7 @@ private func verifyReviewControls() throws {
     composer.sendModifier = { keys.append($0) }
     composer.changed = { drafts.append([$0, $1, $2, $3]) }
     func record(_ pressed: Bool, _ key: String = "generation", cancelled: Bool = false) {
-        composer.record(id: "issue", review: review, url: raw, key: key, pressed: pressed, cancelled: cancelled)
+        composer.record(id: "issue", url: raw, key: key, pressed: pressed, cancelled: cancelled)
     }
     func waitForHold() {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -201,6 +201,11 @@ private func verifyReviewControls() throws {
         precondition(keys.last == true, "Timed out waiting for the Record hold event")
     }
     record(true); precondition(keys.isEmpty && messages == ["Permission required"])
+    let threadURL = "codex://threads/12345678-abcd-1234-9876-123456789abc"
+    precondition(codexThreadURL(threadURL)?.absoluteString == threadURL)
+    for invalid in [threadURL + "?x", threadURL + "/", threadURL.uppercased(), threadURL + "\n"] {
+        precondition(codexThreadURL(invalid) == nil)
+    }
     let notification = Notification(name: NSText.didChangeNotification)
     composer.field.string = #"a quoted draft " & <script>"#
     composer.textDidChange(notification)
@@ -222,11 +227,17 @@ private func verifyReviewControls() throws {
     composer.editorFocused = { _,_ in false }
     composer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
     precondition(discarded && keys.suffix(2) == [true, false])
-    composer.record(id: "issue", review: review, url: raw, key: "generation", pressed: false, cancelled: true, clearDraft: true)
+    composer.record(id: "issue", url: raw, key: "generation", pressed: false, cancelled: true, clearDraft: true)
     precondition(composer.field.string.isEmpty)
     let count = drafts.count
     composer.field.string = "stale"; composer.textDidChange(notification)
     precondition(drafts.count == count)
+    composer.record(id: "thread", url: threadURL, key: "thread-key", pressed: true, cancelled: false)
+    composer.field.string = "Operator reply"
+    composer.textDidChange(notification)
+    precondition(drafts.last == ["thread", threadURL, "thread-key", "Operator reply"])
+    composer.record(id: "thread", url: threadURL, key: "thread-key", pressed: false, cancelled: true, clearDraft: true)
+    precondition(composer.field.string.isEmpty)
 }
 
 private func verifyChromeProfileRouting() {

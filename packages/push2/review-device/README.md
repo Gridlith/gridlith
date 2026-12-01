@@ -26,6 +26,8 @@ High-priority requests blink full red. Regular requests blink at half the freque
 
 After dictating a PR message, use the first two buttons below the display to choose **Ask agent** (default) or **Post comment**. The screen shows the destination, pull request, and exact wording. Scroll the preview with the rightmost display encoder. The upper-right **Confirm** button sends the displayed message when available. The same draft and routing choices appear in Session matrix. Sending a message leaves the PR pad on the board until the source confirms closure.
 
+For a Codex thread, Record previews a direct **Reply to thread**. Focus opens that conversation. The upper-right Confirm sends the displayed wording. A queued reply shows its delivery status on the pad’s display.
+
 Confirmation is a separate button press. The helper echoes the nonce and frame identity from its last completed display write. It drops releases, held-button repeats and timestamped events predating that display. The application owns final revision, authorization and submission checks.
 
 The helper waits for User mode acknowledgement, then opens interface 0 of a single Ableton Push 2 using its vendor and product IDs. It matches the USB descriptor fields as registry properties and checks the bulk OUT endpoint before sending a frame. The device reports connected after the first completed display transfer and pad update. Failure reports distinguish a missing display, multiple displays, exclusive access, interface open failure, endpoint mismatch and transfer errors. Rendering uses system fonts, line wrapping and a scroll indicator. Unchanged frames repeat at a low rate to keep the device display awake.
