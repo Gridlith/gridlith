@@ -52,7 +52,7 @@ for file in "$repo"/packages/paperclip/review*.mjs; do
 done
 test -f "$runtime/packages/reference-ui/review/server.mjs"
 bash "$repo/packages/push2/review-device/build.sh" "$bin/gridlith-push2-device"
-cp "$here/ChromeReview.js" "$resources/"
+cp "$here/ChromeReview.js" "$here/Gridlith.icns" "$resources/"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 cp "$here/Gridlith.swift" "$scratch/main.swift"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos13.0 \

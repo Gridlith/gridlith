@@ -12,6 +12,9 @@ pkgutil --expand-full "$1" "$scratch/expanded"
 app="$scratch/expanded/Payload/Gridlith.app"
 resources="$app/Contents/Resources"
 codesign --verify --deep --strict "$app"
+icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
+iconutil -c iconset "$resources/$icon" -o "$scratch/verified.iconset"
+test -s "$scratch/verified.iconset/icon_16x16@2x.png"
 for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/bin/gridlith-push2-device"; do
   [[ $(lipo -archs "$binary") == arm64 ]]
 done
