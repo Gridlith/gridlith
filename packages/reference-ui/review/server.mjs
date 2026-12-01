@@ -60,10 +60,10 @@ const session = createSession(source, {
         sendMac({ focusUrl: raw });
       return;
     }
+    const registeredDoc = kind === 'docs' && (portfolio ? portfolio.docsUrl(item.projectId) : config.docsUrl);
     if (
       kind === 'docs'
-        ? url.protocol !== 'https:' ||
-          url.href !== (portfolio ? portfolio.docsUrl(item.projectId) : config.docsUrl)
+        ? url.protocol !== 'https:' || !registeredDoc || url.href !== new URL(registeredDoc).href
         : item.primaryUrl
           ? url.origin !== 'https://github.com'
           : url.origin !== new URL(config.origin).origin || !['http:', 'https:'].includes(url.protocol)

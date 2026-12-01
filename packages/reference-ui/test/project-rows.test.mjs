@@ -11,7 +11,7 @@ const scope = {
   companyId: 'c',
   projectId: 'main',
   userId: 'viewer',
-  docsUrl: 'https://docs.example.test/d/abc',
+  docsUrl: 'https://DOCS.example.test:443/d/abc',
 };
 const chat = 'aaaa1111-1111-4111-8111-111111111111';
 test('project registrations are isolated by viewer and preserve the local chat allowlist', {
@@ -82,3 +82,24 @@ test('a separate source failure preserves the live PR and thread rows and dispat
 if (!process.getuid)
   test('the Windows viewer refuses a POSIX-only local registry', () =>
     assert.throws(() => portfolioStore(scope), /POSIX/));
+
+test('an invalid registered thread cannot hide the authorized base project', async () => {
+  const portfolio = createPortfolio(scope, {
+    store: { load: async () => ({ projects: [], threads: [{ threadId: chat, title: 'invalid\ntitle' }] }) },
+    createProject: () => ({
+      listSnapshot: async () => ({
+        projects: [{ id: 'main', name: 'Main' }],
+        items: [{ id: 'one', projectId: 'main' }],
+      }),
+    }),
+    createThread: () => {
+      throw Error('Invalid title');
+    },
+  });
+  const result = await portfolio.listSnapshot();
+  assert.deepEqual(
+    result.items.map((item) => item.id),
+    ['one'],
+  );
+  assert.equal(result.projects[1].name, 'Chat · unavailable');
+});
