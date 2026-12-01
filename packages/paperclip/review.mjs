@@ -47,6 +47,16 @@ async function readJSON(response) {
 
 const openIssueStatuses = new Set(['backlog', 'todo', 'in_progress', 'in_review', 'blocked']);
 
+// The importer records one canonical PR URL and a scope marker as the entire description.
+function importedPullRequest(description) {
+  if (typeof description !== 'string' || description.length > 2048) return null;
+  const lines = description.split(/\r?\n/);
+  if (lines.length !== 3 || lines[1] !== '' || !/^gridlith-review-[0-9a-f]{64}$/.test(lines[2])) return null;
+  const url = lines[0];
+  if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(url)) return null;
+  return new URL(url).href === url ? url : null;
+}
+
 function questionPriority(task) {
   const blockingOpenWork =
     Array.isArray(task.blocks) &&
@@ -145,7 +155,9 @@ export function createReviewSource(config) {
       (typeof task.identifier === 'string'
         ? task.identifier.match(/^([a-z0-9][a-z0-9_-]{0,127})-\d+$/i)?.[1]
         : undefined);
+    const primaryUrl = importedPullRequest(task.description);
     return {
+      ...(primaryUrl ? { primaryUrl } : {}),
       ...(issuePrefix ? { sourceUrl: `${origin}/${issuePrefix}/issues/${task.id}` } : {}),
       ...(docs ? { docsUrl: docs.href } : {}),
     };

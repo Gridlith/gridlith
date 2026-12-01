@@ -200,3 +200,36 @@ test('read-only project member sees the task without ability to submit an answer
   );
   assert.deepEqual(state.posts, []);
 });
+
+test('only a canonical PR in the importer envelope supplies a primary destination', async () => {
+  const { source, state } = fixture();
+  const task = state.rows[0];
+  const url = 'https://github.com/example/widgets/pull/12';
+  const marker = `gridlith-review-${'a'.repeat(64)}`;
+  task.description = `${url}\n\n${marker}`;
+  const [card] = await source.list();
+  assert.equal(card.primaryUrl, url);
+  assert.equal(card.sourceUrl, 'https://board.example.test/TEST/issues/alpha');
+  const malformed = [
+    url,
+    `${url}\n\ngridlith-review-x`,
+    `Read ${url}\n\n${marker}`,
+    ...[
+      'https://github.com@other.test/example/widgets/pull/12',
+      'https://github.com/example/../pull/12',
+      'https://github.com/example/widgets/pull/12?token=removed',
+      'https://github.com/example/widgets/pull/12#open',
+      'https://github.com/example/widgets/issues/12',
+      'https://other.test/example/widgets/pull/12',
+      'file:///tmp/file',
+      'https://github.com/example/widgets/pull/00',
+    ].map((value) => `${value}\n\n${marker}`),
+    `${url}\n\n${marker}\nextra`,
+  ];
+  for (const description of malformed) {
+    task.description = description;
+    const [ordinary] = await source.list();
+    assert.equal(ordinary.primaryUrl, undefined);
+    assert.equal(ordinary.sourceUrl, card.sourceUrl);
+  }
+});
