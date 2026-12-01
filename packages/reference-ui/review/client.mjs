@@ -68,12 +68,7 @@ function renderComposer(frame, item) {
       ['comment', 'Post comment'],
     ]) {
       controls.append(
-        button(
-          label,
-          { type: 'draftMode', mode },
-          dirty || !editable || draft.status !== 'editing',
-          draft.mode === mode,
-        ),
+        button(label, { type: 'draftMode', mode }, dirty || !draft.canChangeMode, draft.mode === mode),
       );
     }
     $('draft-confirm').append(

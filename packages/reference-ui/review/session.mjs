@@ -74,6 +74,7 @@ export function createSession(
     releaseComposer();
     draft = undefined;
   }
+  const canChangeDraftMode = () => !submitting && ['editing', 'failed'].includes(draft?.status);
   function editDraft(item, text, mode = draft?.mode || 'agent') {
     if (!item?.primaryUrl || typeof text !== 'string' || Buffer.byteLength(text) > 12288) return;
     const destination = destinationOf(item, mode);
@@ -135,7 +136,7 @@ export function createSession(
       } catch (error) {
         if (error?.code === 'DRAFT_NOT_SENT') {
           status = 'failed';
-          message = 'Message was not sent. Check the destination and writer access, then confirm again.';
+          message = 'Message was not sent. Check access or choose another destination, then confirm again.';
         } else {
           status = 'unknown';
           message = 'Delivery unverified. Check the destination before sending another message.';
@@ -272,7 +273,7 @@ export function createSession(
       pending,
       notice,
       receipt,
-      draft,
+      draft: draft && { ...draft, canChangeMode: canChangeDraftMode() },
       bank,
       page,
       attentionOnly,
@@ -486,7 +487,7 @@ export function createSession(
         editDraft(item, event.text);
         break;
       case 'draftMode':
-        if (!draft || !['agent', 'comment'].includes(event.mode)) return;
+        if (!canChangeDraftMode() || !['agent', 'comment'].includes(event.mode)) return;
         editDraft(item, draft.text, event.mode);
         scroll = 0;
         break;

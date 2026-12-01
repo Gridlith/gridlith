@@ -50,7 +50,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     NSDictionary *pending = [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
     NSDictionary *draft = selectedDraft(frame);
     if (draft && cc >= 20 && cc <= 25) {
-        if (cc > 21 || ![draft[@"status"] isEqual:@"editing"]) return 0;
+        if (cc > 21 || ![draft[@"canChangeMode"] isEqual:@YES]) return 0;
         return [draft[@"mode"] isEqual:(cc == 20 ? @"agent" : @"comment")] ? 126 : 123;
     }
     if (cc >= 20 && cc <= 25) {

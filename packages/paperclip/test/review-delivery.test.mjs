@@ -17,7 +17,7 @@ const config = {
   userId: 'viewer',
   scope: 'project',
 };
-function fixture() {
+function fixture({ childResponse } = {}) {
   const parent = {
     id: 'parent',
     projectId: 'project',
@@ -60,6 +60,7 @@ function fixture() {
       assert.equal(req.headers.Origin, config.origin);
       const body = JSON.parse(req.body);
       posts.push(body);
+      if (childResponse) return childResponse();
       return Response.json({ id: 'subtask', companyId: 'company', ...body });
     },
   });
@@ -192,4 +193,26 @@ test('lost GitHub receipt prevents replay of the confirmed request', async () =>
   await assert.rejects(dispatch(intent), /Connection lost/);
   await assert.rejects(dispatch(intent), /already attempted/);
   assert.equal(writes, 1);
+});
+
+test('a definite provider refusal permits a fresh confirmation; ambiguous replies do not', async () => {
+  for (const mode of ['agent', 'comment']) {
+    for (const status of [403, 422, 503, 201]) {
+      const providerReply = () => Response.json({}, { status });
+      const { source, claim } = fixture({ childResponse: providerReply });
+      const [item] = (await source.listSnapshot()).items;
+      const dispatch = createDraftDispatcher(source, config, {
+        claim,
+        token: async () => 'sample',
+        fetch: async (_url, opts) =>
+          opts.method === 'POST'
+            ? providerReply()
+            : Response.json({ html_url: url, number: 15, state: 'open' }),
+      });
+      await assert.rejects(dispatch({ mode, item, text, requestId: randomUUID() }), (error) => {
+        assert.equal(error.code === 'DRAFT_NOT_SENT', status === 403 || status === 422);
+        return true;
+      });
+    }
+  }
 });

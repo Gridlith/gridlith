@@ -550,3 +550,31 @@ test('no implicit fallback or send when writer, assigned agent or wording is mis
   await second.act('draftEdit', { text: '  \n' });
   assert.equal(second.session.frame().draft.canConfirm, false);
 });
+
+test('a rejected message can switch destination only through a new preview and confirmation', async () => {
+  const calls = [];
+  const { session, item, act } = await draftSession((intent) => {
+    calls.push(intent);
+    if (intent.mode === 'agent') throw Object.assign(Error(), { code: 'DRAFT_NOT_SENT' });
+  });
+  const text = 'Inspect the review.';
+  await act('draftEdit', { text });
+  await act('draftConfirm', { nonce: session.frame().draft.nonce });
+  const refused = session.frame().draft;
+  assert.equal(refused.canChangeMode, true);
+  await act('draftMode', { mode: 'comment' });
+  const alternate = session.frame().draft;
+  assert.equal(alternate.destination, item.primaryUrl);
+  assert.equal(alternate.text, text);
+  assert.notEqual(alternate.nonce, refused.nonce);
+  await act('draftConfirm', { nonce: refused.nonce });
+  assert.equal(calls.length, 1);
+  await act('draftConfirm', { nonce: alternate.nonce });
+  assert.deepEqual(
+    calls.map((c) => c.mode),
+    ['agent', 'comment'],
+  );
+  assert.equal(session.frame().draft.canChangeMode, false);
+  await act('draftMode', { mode: 'agent' });
+  assert.equal(session.frame().draft.mode, 'comment');
+});

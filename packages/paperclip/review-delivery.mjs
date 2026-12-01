@@ -110,7 +110,12 @@ export function createDraftDispatcher(
             body: JSON.stringify({ body: text }),
             signal: AbortSignal.timeout(10000),
           });
-          if (response.status !== 201) throw Error('GitHub did not confirm delivery.');
+          if (response.status !== 201) {
+            await response.body?.cancel().catch(() => {});
+            if ([401, 403, 404, 410, 422].includes(response.status))
+              throw refused('GitHub declined the comment.');
+            throw Error('GitHub did not confirm delivery.');
+          }
           const result = await response.json();
           if (
             !Number.isSafeInteger(result.id) ||

@@ -129,7 +129,9 @@ export function createReviewSource(config) {
       });
       if (body && [400, 401, 403, 404, 422].includes(response.status)) {
         await response.body?.cancel().catch(() => {});
-        throw Object.assign(new Error('Paperclip declined the answer.'), { code: 'ANSWER_REJECTED' });
+        throw Object.assign(new Error('Paperclip declined the request.'), {
+          code: writer ? 'DRAFT_NOT_SENT' : 'ANSWER_REJECTED',
+        });
       }
       const data = await readJSON(response);
       return withHeaders ? { data, headers: response.headers } : data;
