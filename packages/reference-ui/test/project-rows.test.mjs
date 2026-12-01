@@ -14,7 +14,9 @@ const scope = {
   docsUrl: 'https://docs.example.test/d/abc',
 };
 const chat = 'aaaa1111-1111-4111-8111-111111111111';
-test('project registrations are isolated by viewer and preserve the local chat allowlist', async (t) => {
+test('project registrations are isolated by viewer and preserve the local chat allowlist', {
+  skip: !process.getuid && 'native POSIX registry',
+}, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'gridlith-rows-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const store = portfolioStore(scope, dir);
@@ -76,3 +78,7 @@ test('a separate source failure preserves the live PR and thread rows and dispat
   assert.deepEqual(deliveries, [[`codex-project:${chat}`, 'Confirmed']]);
   await assert.rejects(portfolio.add('inaccessible'));
 });
+
+if (!process.getuid)
+  test('the Windows viewer refuses a POSIX-only local registry', () =>
+    assert.throws(() => portfolioStore(scope), /POSIX/));

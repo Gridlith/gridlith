@@ -25,6 +25,8 @@ async function privateDirectory(path) {
 }
 async function directory(root, threadId) {
   validId(threadId);
+  if (typeof process.getuid !== 'function')
+    throw Error('Private thread storage requires POSIX file ownership.');
   await mkdir(root, { recursive: true, mode: 0o700 });
   await privateDirectory(root);
   const dir = join(root, threadId);
