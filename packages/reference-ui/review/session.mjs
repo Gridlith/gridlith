@@ -113,7 +113,6 @@ export function createSession(
     if (!draft?.canConfirm || event.nonce !== draft.nonce) return;
     const intent = draft;
     submitting = true;
-    draft = { ...intent, status: 'sending', canConfirm: false };
     changed();
     try {
       await refresh();
@@ -129,6 +128,9 @@ export function createSession(
         notice = 'The task changed. Review the current destination and wording.';
         return;
       }
+      // From dispatch onward the displayed receipt belongs to this exact confirmed intent.
+      draft = { ...intent, status: 'sending', canConfirm: false };
+      changed();
       let status, message;
       try {
         await dispatchDraft({ mode: intent.mode, item, text: intent.text, requestId: intent.nonce });
@@ -277,7 +279,11 @@ export function createSession(
       pending,
       notice,
       receipt,
-      draft: draft && { ...draft, canChangeMode: canChangeDraftMode() },
+      draft: draft && {
+        ...draft,
+        canConfirm: !submitting && draft.canConfirm,
+        canChangeMode: canChangeDraftMode(),
+      },
       bank,
       page,
       attentionOnly,
@@ -339,7 +345,7 @@ export function createSession(
         )
           discardDraft();
         else if (
-          draft &&
+          ['editing', 'failed'].includes(draft?.status) &&
           (draft.revision !== selected().revision ||
             draft.destination !== destinationOf(selected(), draft.mode))
         ) {

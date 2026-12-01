@@ -653,3 +653,37 @@ test('Close tab follows the current Focus destination on a Mac and rejects stale
   await session.act(event());
   assert.equal(calls.length, 2);
 });
+for (const status of ['sent', 'unknown']) {
+  test(`a refresh during delayed ${status} delivery cannot rearm the confirmed message`, async () => {
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let calls = 0;
+    const { session, item, act } = await draftSession(() => {
+      calls++;
+      started.resolve();
+      return response.promise;
+    });
+    await act('draftEdit', { text: 'Please check the release notes.' });
+    const confirmed = session.frame().draft;
+    const sending = act('draftConfirm', { nonce: confirmed.nonce });
+    await started.promise;
+    item.revision = '2';
+    await session.refresh();
+    assert.equal(session.frame().draft.status, 'sending');
+    assert.equal(session.frame().draft.nonce, confirmed.nonce);
+    assert.equal(session.frame().draft.canConfirm, false);
+    if (status === 'unknown') response.reject(Error('delivery response lost'));
+    else response.resolve();
+    await sending;
+    item.revision = '3';
+    item.agentDestination = 'New reviewer · Paperclip issue R-1';
+    await session.refresh();
+    const receipt = session.frame().draft;
+    assert.equal(receipt.status, status);
+    assert.equal(receipt.destination, confirmed.destination);
+    assert.equal(receipt.canConfirm, false);
+    await act('draftConfirm', { nonce: receipt.nonce });
+    await act('draftConfirm', { nonce: confirmed.nonce });
+    assert.equal(calls, 1);
+  });
+}
