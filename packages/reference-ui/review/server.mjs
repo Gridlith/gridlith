@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
+import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
 import { createDemo } from './demo.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
@@ -16,6 +17,7 @@ const config = process.env.GRIDLITH_REVIEW_CONFIG
 const source = config
   ? (await import('../../paperclip/review.mjs')).createReviewSource({
       ...config,
+      writer: await loadDraftWriter(config),
       token: () => process.env.PAPERCLIP_READ_TOKEN,
     })
   : createDemo();
@@ -31,6 +33,7 @@ const clients = new Set();
 const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
+  ...(config?.scope === 'project' ? { dispatchDraft: createDraftDispatcher(source, config) } : {}),
   macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
   changed: broadcast,
@@ -164,13 +167,17 @@ const files = new Map([
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);
-async function body(req) {
-  let raw = '';
+async function body(req, allowDraft = false) {
+  const chunks = [];
+  let size = 0;
   for await (const part of req) {
-    raw += part;
-    if (raw.length > 4096) throw Error('Invalid request');
+    size += part.length;
+    if (size > (allowDraft ? 98304 : 4096)) throw Error('Invalid request');
+    chunks.push(part);
   }
-  return JSON.parse(raw);
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  if (size > 4096 && value?.type !== 'draftEdit') throw Error('Invalid request');
+  return value;
 }
 const cookieName = `gr_${secret().slice(0, 16)}`;
 const server = createServer(async (req, res) => {
@@ -225,7 +232,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && req.url === '/act') {
-      await session.act(await body(req));
+      await session.act(await body(req, true));
       return fail(204);
     }
     return fail(404);
