@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 16 16">
+  <title>Gridlith</title>
+  <path fill-rule="evenodd" d="M0 0h16v16H0z M1.5 1.5v13h13v-13z"/>
+  <path d="M3 3h2v2H3z M7 3h2v2H7z M11 3h2v2h-2z
+           M3 7h2v2H3z M7 7h2v2H7z M11 7h2v2h-2z
+           M3 11h2v2H3z M7 11h2v2H7z M11 11h2v2h-2z"/>
+</svg>

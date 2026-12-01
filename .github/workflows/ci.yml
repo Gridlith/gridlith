@@ -112,3 +112,10 @@ jobs:
           status=0
           "$helper" "Invalid port" || status=$?
           test "$status" -eq 2
+      - name: Exercise the arm64 review device and installed app without hardware
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && matrix.node == 22
+        shell: bash
+        run: |
+          bash packages/push2/review-device/test.sh
+          bash packaging/macos/build.sh "$RUNNER_TEMP/Gridlith.pkg"
+          bash packaging/macos/verify.sh "$RUNNER_TEMP/Gridlith.pkg"

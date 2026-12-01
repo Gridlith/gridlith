@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createSession } from '../review/session.mjs';
+
+test('selection previews, stale revisions and replay cannot submit; confirmation is shared', async () => {
+  let revision = 'a',
+    answered = 0;
+  const source = {
+    list: async () => [
+      { id: 'q', title: 'Choose', revision, options: [{ id: 'x', label: 'First' }], text: 'Question' },
+    ],
+    answer: async ({ optionId }) => {
+      assert.equal(optionId, 'x');
+      answered++;
+    },
+  };
+  const session = createSession(source, { openLink: async () => {} });
+  await session.refresh();
+  const act = (type, more = {}) => session.act({ type, frameKey: session.frame().frameKey, ...more });
+  await act('option', { index: 0 });
+  assert.equal(answered, 0);
+  const old = session.frame().pending.nonce;
+  revision = 'b';
+  await act('confirm', { nonce: old });
+  assert.equal(answered, 0);
+  await act('option', { index: 0 });
+  await act('confirm', { nonce: old });
+  assert.equal(answered, 0);
+  const event = { type: 'confirm', nonce: session.frame().pending.nonce, frameKey: session.frame().frameKey };
+  await Promise.all([session.act(event), session.act(event)]);
+  await session.act(event);
+  assert.equal(answered, 1);
+  assert.equal(session.frame().receipt.label, 'First');
+});
+
+test('lost successful reply is reconciled with a read-only receipt after reconnection', async () => {
+  const question = {
+    id: 'q',
+    revision: 'v1',
+    title: 'Pick one',
+    text: 'Question',
+    options: [{ id: 'one', label: 'One' }],
+  };
+  let writes = 0,
+    reachable = true;
+  const source = {
+    list: async () => {
+      if (!reachable) throw Error('offline');
+      return writes ? [] : [question];
+    },
+    answer: async () => {
+      writes++;
+      reachable = false;
+      throw Object.assign(Error('reply lost'), { code: 'ANSWER_OUTCOME_UNKNOWN' });
+    },
+    readReceipt: async (intent) => {
+      assert.equal(intent.optionId, 'one');
+      return { receiptId: 'r', acceptedAt: 'now' };
+    },
+  };
+  const s = createSession(source, {});
+  await s.refresh();
+  await s.act({ type: 'option', index: 0, frameKey: s.frame().frameKey });
+  await s.act({ type: 'confirm', frameKey: s.frame().frameKey, nonce: s.frame().pending.nonce });
+  assert.equal(writes, 1);
+  assert.match(s.frame().notice, /No answer will be resent/);
+  reachable = true;
+  await s.refresh();
+  assert.equal(s.frame().receipt.receiptId, 'r');
+  assert.equal(writes, 1);
+});
+
+test('definitive failures do not latch recovery or overwrite a later recorded answer', async () => {
+  for (const lostBeforeChange of [false, true]) {
+    let writes = 0,
+      reads = 0,
+      revision = '1';
+    const question = { id: 'q', title: 'Pick', text: 'Choose', options: [{ id: 'one', label: 'One' }] };
+    const session = createSession(
+      {
+        list: async () => [{ ...question, revision }],
+        answer: async () => {
+          writes++;
+          if (writes === 1) {
+            revision = '2';
+            throw Object.assign(Error('changed'), {
+              code: lostBeforeChange ? 'ANSWER_OUTCOME_UNKNOWN' : 'ANSWER_NO_LONGER_CURRENT',
+            });
+          }
+          return { receiptId: 'new' };
+        },
+        readReceipt: async () => {
+          reads++;
+          throw Object.assign(Error('changed'), { code: 'ANSWER_NO_LONGER_CURRENT' });
+        },
+      },
+      {},
+    );
+    await session.refresh();
+    async function confirm() {
+      await session.act({ type: 'option', index: 0, frameKey: session.frame().frameKey });
+      await session.act({
+        type: 'confirm',
+        nonce: session.frame().pending.nonce,
+        frameKey: session.frame().frameKey,
+      });
+    }
+    await confirm();
+    await confirm();
+    await session.refresh();
+    assert.equal(reads, lostBeforeChange ? 1 : 0);
+    assert.equal(writes, 2);
+    assert.equal(session.frame().receipt.receiptId, 'new');
+    assert.doesNotMatch(session.frame().notice, /unverified|resent/i);
+  }
+});
+
+test('switching choices replaces the preview and accepts only its latest confirmation', async () => {
+  const writes = [];
+  const question = {
+    id: 'q',
+    title: 'Pick',
+    text: '?',
+    revision: '1',
+    options: Array.from({ length: 7 }, (_, index) => ({
+      id: String(index),
+      label: index === 0 ? 'A long choice. '.repeat(64) : `Choice ${index}`,
+    })),
+  };
+  const session = createSession(
+    {
+      list: async () => (writes.length ? [] : [question]),
+      answer: async (answer) => writes.push(answer),
+    },
+    {},
+  );
+  await session.refresh();
+  const act = (event) => session.act({ frameKey: session.frame().frameKey, ...event });
+  await act({ type: 'option', index: 0 });
+  const originalFrame = session.frame();
+  for (let i = 0; i < 10; i++) await act({ type: 'scroll', delta: 1 });
+  assert.equal(session.frame().scroll, 10);
+  await act({ type: 'options', delta: 1 });
+  assert.equal(session.frame().pending.nonce, originalFrame.pending.nonce);
+  await act({ type: 'option', index: 0 });
+  const latestFrame = session.frame();
+  assert.equal(latestFrame.pending.optionId, '6');
+  assert.notEqual(latestFrame.pending.nonce, originalFrame.pending.nonce);
+  assert.equal(latestFrame.scroll, 0);
+  await act({ type: 'confirm', frameKey: originalFrame.frameKey, nonce: originalFrame.pending.nonce });
+  await act({ type: 'confirm', nonce: originalFrame.pending.nonce });
+  assert.equal(writes.length, 0);
+  await act({ type: 'confirm', nonce: latestFrame.pending.nonce });
+  assert.deepEqual(writes, [{ id: 'q', revision: '1', optionId: '6', confirmed: true }]);
+});
+
+test('read indicators follow explicit views of each visible question revision across surfaces', async () => {
+  const task = (id, options = [{ id: 'x', label: 'First' }]) => ({
+    id,
+    revision: '1',
+    title: id,
+    text: 'A question',
+    options,
+  });
+  let items = [task('first'), task('info', []), task('second')];
+  const viewed = new Set();
+  const written = [];
+  const source = { list: async () => items };
+  const session = createSession(source, { viewed, onViewed: (key) => written.push(key) });
+  const act = (type, more) => session.act({ frameKey: session.frame().frameKey, type, ...more });
+  const unread = () => session.frame().cells.map((cell) => cell.unread);
+  await session.refresh();
+  assert.equal(session.frame().selectedId, 'first');
+  assert.equal(session.frame().canNext, true);
+  assert.deepEqual(unread(), [true, false, true]);
+  const stale = session.frame().frameKey;
+  items = [items[0], items[1], { ...items[2], revision: '2' }];
+  await session.refresh();
+  await act('pad', { frameKey: stale, row: 2, column: 0 });
+  await act('option', { index: 3 });
+  assert.equal(written.length, 0);
+  await act('option', { index: 0 });
+  await act('scroll', { delta: 1 });
+  assert.deepEqual(unread(), [false, false, true]);
+  await session.refresh();
+  await act('attention');
+  await act('pad', { row: 1, column: 0 });
+  await act('pad', { row: 7, column: 1 });
+  assert.equal(session.frame().selectedId, null);
+  assert.equal(written.length, 1);
+  await act('pad', { row: 0, column: 0 });
+  await act('next');
+  assert.equal(session.frame().selectedId, 'second');
+  assert.deepEqual(unread(), [false, false]);
+  assert.equal(written.length, 2);
+  assert.match(written[0], /^[0-9a-f]{64}$/);
+  assert.deepEqual([...viewed], written);
+
+  const reopened = createSession(source, { viewed: new Set(written) });
+  await reopened.refresh();
+  assert.deepEqual(
+    reopened.frame().cells.map((cell) => cell.unread),
+    [false, false, false],
+  );
+  items = [items[0], items[1], { ...items[2], revision: '3' }];
+  await session.refresh();
+  assert.deepEqual(unread(), [false, true]);
+  await act('scroll', { delta: -1 });
+  assert.deepEqual(unread(), [false, false]);
+  assert.equal(written.length, 3);
+  items = [items[1]];
+  await session.refresh();
+  assert.equal(session.frame().canNext, false);
+});
+
+test('priority applies to unread and viewed questions and an explicit block outranks regular', async () => {
+  let priority = 'regular';
+  let blocking = false;
+  const item = {
+    id: 'format',
+    title: 'Format',
+    revision: 'r1',
+    text: 'Which format?',
+    options: [{ id: 'wav', label: 'WAV' }],
+  };
+  const session = createSession({ list: async () => [{ ...item, priority, blocking }] }, {});
+  await session.refresh();
+  const cell = () => session.frame().cells[0];
+  assert.equal(cell().priority, 'regular');
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey });
+  blocking = true;
+  await session.refresh();
+  assert.equal(cell().unread, false);
+  assert.equal(cell().priority, 'high');
+  blocking = false;
+  priority = 'high';
+  await session.refresh();
+  assert.equal(cell().priority, 'high');
+  priority = 'regular';
+  await session.refresh();
+  assert.equal(cell().priority, 'regular');
+});
+
+test('project rows compact after a confirmed completion without moving the selected intent', async () => {
+  const tasks = Array.from({ length: 10 }, (_, i) => ({
+    id: `issue-${i}`,
+    projectId: 'one',
+    title: `Review ${i}`,
+    text: 'Choose',
+    revision: '1',
+    options: [{ id: 'yes', label: 'Yes' }],
+  }));
+  const other = { ...tasks[0], id: 'other', projectId: 'two' };
+  let items = [...tasks, other],
+    completedIds = [],
+    failed = false;
+  const source = {
+    listSnapshot: async () => {
+      if (failed) throw Error('unavailable');
+      return {
+        items,
+        completedIds,
+        projects: [
+          { id: 'one', name: 'PRs' },
+          { id: 'two', name: 'Build' },
+        ],
+      };
+    },
+  };
+  const session = createSession(source, {});
+  const act = (type, event) => session.act({ type, frameKey: session.frame().frameKey, ...event });
+  await session.refresh();
+  assert.deepEqual(
+    session.frame().rows.map((row) => row.name),
+    ['PRs', 'Build'],
+  );
+  assert.equal(session.frame().cells.find((c) => c.row === 1 && c.column === 0).id, 'other');
+  await act('bank', { delta: 1 });
+  await act('pad', { row: 0, column: 0 });
+  await act('option', { index: 0 });
+  const nonce = session.frame().pending.nonce;
+  items = [other, ...tasks.slice(1).reverse()];
+  completedIds = ['issue-0'];
+  await session.refresh();
+  assert.equal(session.frame().selectedId, 'issue-8');
+  assert.equal(session.frame().bank, 1);
+  await new Promise((resolve) => setTimeout(resolve, 960));
+  assert.equal(session.frame().selectedId, 'issue-8');
+  assert.equal(session.frame().pending.nonce, nonce);
+  assert.equal(session.frame().bank, 0);
+  assert.equal(session.frame().cells.find((c) => c.row === 0 && c.column === 7).id, 'issue-8');
+  assert.equal(
+    session.frame().cells.some((c) => c.completing),
+    false,
+  );
+  items = items.filter((i) => i.id !== 'other');
+  await session.refresh();
+  assert.equal(
+    session.frame().cells.some((c) => c.id === 'other'),
+    false,
+  );
+  await act('project', { row: 1 });
+  assert.deepEqual(
+    session.frame().rows.map((r) => r.id),
+    ['two'],
+  );
+  assert.equal(session.frame().cells.length, 0);
+  failed = true;
+  await session.refresh();
+  assert.equal(session.frame().rows.length, 0);
+  assert.equal(session.frame().pending, null);
+});
+
+test('only a witnessed completion pulses, immediately drops actions, and a stale press never retargets', async () => {
+  const task = (id) => ({ id, revision: '1', title: id, text: '?', options: [{ id: 'x', label: 'X' }] });
+  let items = [task('a'), task('b')],
+    completedIds = [];
+  const session = createSession({ listSnapshot: async () => ({ items, completedIds }) }, {});
+  await session.refresh();
+  const before = session.frame().frameKey;
+  items = [items[1]];
+  completedIds = ['a'];
+  await session.refresh();
+  const fresh = session.frame();
+  assert.equal(fresh.selectedId, null);
+  assert.equal(fresh.cells[0].completing, true);
+  assert.equal(fresh.items.find((i) => i.id === 'a').canFocus, false);
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: fresh.frameKey });
+  assert.equal(session.frame().selectedId, null);
+  await session.act({ type: 'pad', row: 0, column: 1, frameKey: before });
+  assert.equal(session.frame().selectedId, null);
+});
