@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { applyCodexActivity, inventorySnapshot, loadChatInventory } from './chat-inventory.mjs';
 
 const keys = ['origin', 'companyId', 'projectId', 'userId'];
 const projectId = /^[a-z\d][a-z\d_-]{0,127}$/i;
@@ -24,7 +25,11 @@ function docs(value, approved) {
   );
   return url.href;
 }
-export function portfolioStore(config, dir = join(homedir(), 'Library', 'Application Support', 'Gridlith')) {
+export function portfolioStore(
+  config,
+  dir = join(homedir(), 'Library', 'Application Support', 'Gridlith'),
+  refreshCatalog,
+) {
   if (typeof process.getuid !== 'function')
     throw Error('Local project registration requires POSIX file ownership.');
   const path = join(dir, 'portfolio.json');
@@ -167,10 +172,18 @@ export function portfolioStore(config, dir = join(homedir(), 'Library', 'Applica
     }
     return undefined;
   }
-  return { load, add, readHandoff };
+  return {
+    load,
+    add,
+    readHandoff,
+    loadInventory: async (threads = []) => {
+      const snapshot = await loadChatInventory(config, dir);
+      return refreshCatalog ? refreshCatalog(snapshot, threads) : snapshot;
+    },
+  };
 }
 
-export function createPortfolio(config, { store, createProject, createThread }) {
+export function createPortfolio(config, { store, createProject, createThread, observeCodex }) {
   const uncertainReceipts = new Map();
   let routes = new Map(),
     documents = new Map();
@@ -232,9 +245,44 @@ export function createPortfolio(config, { store, createProject, createThread }) 
       if (e.docs) links.set(e.id, e.docs);
       completedIds.push(...(snapshot.completedIds || []));
     }
+    let chatgptActivityUnavailable = true;
+    // Read-only inventory never registers a provider mutation route.
+    try {
+      const chats = inventorySnapshot(
+        await store.loadInventory?.(settings.threads),
+        projects,
+        settings.threads,
+      );
+      for (const project of chats.projects) projects.push(project);
+      const pinnedPositions = new Map(items.map((item, index) => [item.id, index]));
+      const observations = await applyCodexActivity(chats.items.concat(chats.pinnedItems), observeCodex);
+      chatgptActivityUnavailable = chats.chatgptActivityUnavailable;
+      for (const chat of observations) {
+        const position = pinnedPositions.get(chat.id);
+        if (position === undefined) {
+          if (chat.projectId) items.push(chat);
+          continue;
+        }
+        const original = items[position];
+        if (
+          original.sourceKind === 'codex-thread' &&
+          original.status === 'stale' &&
+          chat.status !== 'stale'
+        ) {
+          items[position] = {
+            ...original,
+            status: chat.status,
+            priority: chat.priority,
+            needsAttention: chat.needsAttention,
+          };
+        }
+      }
+    } catch {
+      // Unavailable or invalid inventory leaves the authorized project sources usable.
+    }
     routes = next;
     documents = links;
-    return { items, completedIds, projects };
+    return { items, completedIds, projects, chatgptActivityUnavailable };
   }
   function route(id) {
     const src = routes.get(id);

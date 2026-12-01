@@ -13,6 +13,7 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.                     |
 | Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).                               |
 | First two buttons above the display | Filter for attention (first) or open the selected document (second).                                      |
+| Third button above the display      | Toggle Active chats and All chats. The header shows the current view and active count.                    |
 | Seventh button above the display    | Close the Chrome tab for the selected PR or Paperclip issue on the Mac. The button sits above Focus.      |
 | Last button above the display       | Confirm the displayed answer.                                                                             |
 | Scene buttons beside the pads       | Focus the project on that row. Press its button again to return to the project matrix.                    |
@@ -22,7 +23,11 @@ In the Mac Session matrix, **Close tab** sits beside **Focus source**. Both cont
 
 When the source confirms that an open task has completed, its pad stops accepting selections and flashes purple three times. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
-High-priority requests blink full red. Regular requests blink at half the frequency. Their lit phase alternates the same full red and black on a 7 ms cycle (6 ms lit, 1 ms dark) for a nominal 85.7% red duty cycle. Actual perceived brightness depends on the controller and timing. Viewed requests retain their priority brightness while attention is needed. Immediate User-port messages update only the affected pads, and the helper leaves the shared palette intact. The option, navigation, Focus, Close tab, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
+Working pads use the controller’s native blue pulse between black and palette slot 125 over 48 MIDI clocks (two seconds at 60 bpm). Idle chats stay green and stale observations use neutral gray. Attention overrides working blue. Confirmed completion takes precedence over both.
+
+Unread requests blink pure red (slot 127) once per second for high priority and once every two seconds for regular priority. Once viewed, both priorities remain steadily lit. The tested palette has no matching red near 85% brightness, so both use full red. Gridlith preserves the shared palette. Changed pads receive a base color on channel 0 and, when animated, a target on zero-based channel 10 (pulse), 14 or 15 (blink). While animations run the helper sends 24 MIDI clocks per second on the owned User port. Refreshing an unchanged frame sends no pad notes. See the [Ableton LED animation protocol](https://github.com/Ableton/push-interface/blob/main/doc/AbletonPush2MIDIDisplayInterface.asc#led-animation).
+
+The option, navigation, Focus, Close tab, Docs and Confirm buttons light when available. The selected option and active attention filter are green. Quitting clears the LEDs Gridlith initialized while it still owns User mode.
 
 After dictating a PR message, use the first two buttons below the display to choose **Ask agent** (default) or **Post comment**. The screen shows the destination, pull request, and exact wording. Scroll the preview with the rightmost display encoder. The upper-right **Confirm** button sends the displayed message when available. The same draft and routing choices appear in Session matrix. Sending a message leaves the PR pad on the board until the source confirms closure.
 

@@ -721,11 +721,14 @@ test('thread dictation and typed replies preview one direct destination then rec
   await s.refresh();
   assert.equal(s.frame().items[0].canRecord, true);
   assert.equal(s.frame().items[0].canDraft, true);
-  assert.equal(s.frame().items[0].canCloseTab, false);
+  assert.equal(s.frame().items[0].canCloseTab, true);
   await act('focus');
   await act('closeTab');
   await act('pageScroll', { delta: 1 });
-  assert.deepEqual(opened, [[url, 'focus']]);
+  assert.deepEqual(opened, [
+    [url, 'focus'],
+    [url, 'closeTab'],
+  ]);
   assert.deepEqual(commands, []);
   await act('record', { pressed: true });
   const captured = commands[0].record;

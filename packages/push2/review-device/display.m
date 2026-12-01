@@ -62,14 +62,24 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSDictionary *item = selectedItem(frame);
     NSDictionary *draft=selectedDraft(frame);
     NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", buttonColor(frame,108) ? @"Close tab" : @"", buttonColor(frame,109) ? @"Confirm" : @""];
+    BOOL desktopChat = [item[@"sourceKind"] isEqual:@"codex-thread"] || [item[@"inventorySource"] isEqual:@"codex"];
+    NSString *viewLabel = frame[@"activeChatsOnly"] ? ([frame[@"activeChatsOnly"] boolValue] ? @"Active chats" : @"All chats") : @"";
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", viewLabel, @"", @"", @"", buttonColor(frame,108) ? (desktopChat ? @"Close window" : @"Close tab") : @"", buttonColor(frame,109) ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
-    NSString *position = [NSString stringWithFormat:@"%@  ·  Tasks %ld/%ld  ·  Projects %ld/%ld",
-        stringField(item[@"project"]), (long)[frame[@"bank"] integerValue]+1,
-        (long)MAX(1,[frame[@"banks"] integerValue]), (long)[frame[@"page"] integerValue]+1,
-        (long)MAX(1,[frame[@"pages"] integerValue])];
-    lineAt(ctx,textStyle(position,13,NO,.8),245,14,458);
+    NSString *pages = [NSString stringWithFormat:@"Tasks %ld/%ld · Projects %ld/%ld",
+        (long)[frame[@"bank"] integerValue]+1, (long)MAX(1,[frame[@"banks"] integerValue]),
+        (long)[frame[@"page"] integerValue]+1, (long)MAX(1,[frame[@"pages"] integerValue])];
+    NSMutableArray *position = [NSMutableArray array];
+    BOOL unavailable = [frame[@"chatgptActivityUnavailable"] boolValue];
+    if (viewLabel.length) {
+        [position addObject:[NSString stringWithFormat:@"%ld active",(long)[frame[@"activeChatCount"] integerValue]]];
+        if (unavailable) [position addObject:@"ChatGPT activity unavailable"];
+    }
+    [position addObject:pages];
+    if (stringField(item[@"project"]).length) [position addObject:item[@"project"]];
+    CGFloat x = viewLabel.length ? 365 : 245;
+    lineAt(ctx,textStyle([position componentsJoinedByString:@" · "],unavailable ? 11 : 13,NO,.85),x,14,715-x);
     bar(ctx,19,1,.13,.29,.34);
     NSString *title = draft ? (@{@"comment":@"Post comment", @"thread":@"Reply to thread"}[stringField(draft[@"mode"])] ?: @"Ask agent") : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";

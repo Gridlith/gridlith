@@ -152,6 +152,36 @@ main {
 [data-swatch="running"] {
   background: var(--running);
 }
+/* The matrix replaces individual pads when live frames arrive. Keeping the phase
+   on their persistent ancestor also keeps the legend and every running pad in sync. */
+@property --running-phase {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0turn;
+}
+@keyframes running-phase {
+  from {
+    --running-phase: 0turn;
+  }
+  to {
+    --running-phase: 1turn;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main:has(#grid button[data-status="running"]:not([data-attention])) {
+    animation: running-phase 3s linear infinite;
+  }
+  #grid button[data-status="running"]:not([data-attention]),
+  [data-swatch="running"] {
+    background-color: color-mix(
+      in srgb,
+      var(--running) calc(67.5% + 32.5% * cos(var(--running-phase))),
+      black
+    );
+  }
+}
+#grid button[data-status="idle"]:not([data-attention]),
+[data-swatch="idle"],
 #grid button[data-status="done"]:not([data-attention]),
 [data-swatch="done"] {
   background: var(--done);
@@ -169,6 +199,7 @@ main {
 [data-swatch="regular"] {
   background: var(--regular);
 }
+[data-swatch="stale"],
 [data-swatch="other"] {
   background: var(--other);
 }
@@ -316,4 +347,9 @@ main {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 0.35rem;
+}
+
+.chat-view-status {
+  align-self: center;
+  color: #c2cbd5;
 }

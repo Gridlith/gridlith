@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
+import { inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
 
 export function createSession(
   source,
-  { openLink, macControl, dispatchDraft, changed = () => {}, viewed = new Set(), onViewed = () => {} },
+  {
+    openLink,
+    macControl,
+    dispatchDraft,
+    changed = () => {},
+    viewed = new Set(),
+    onViewed = () => {},
+    onAttentionCleared = () => {},
+  },
 ) {
   let draftTarget, heldFrame, draft;
   let slots = [],
@@ -22,7 +31,13 @@ export function createSession(
     scroll = 0,
     optionPage = 0,
     attentionOnly = false;
+  let activeChatsOnly = true,
+    chatViewRevision = 0,
+    retainedIdleId = null,
+    activeChatCount = 0,
+    chatgptActivityUnavailable = true;
   let loaded = false;
+  const choosePad = 'Choose a pad to inspect its task.';
   let notice = 'Loading questions…',
     freshUntil = 0,
     refreshing,
@@ -46,9 +61,12 @@ export function createSession(
     /^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(item.sourceUrl)
       ? item.sourceUrl
       : undefined;
-  const focusTarget = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl);
+  const focusTarget = (item) => {
+    if (item?.sourceKind === 'chat-inventory') return macControl ? inventoryChatUrl(item) : undefined;
+    return directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl;
+  };
   const draftTargetUrl = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl);
-  const canCloseTab = (item) => !!macControl && !directThread(item) && !!focusTarget(item);
+  const canCloseTab = (item) => !!macControl && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
   const viewKey = (item) =>
@@ -243,19 +261,32 @@ export function createSession(
   function select(id) {
     if (id === selectedId) return;
     discardDraft();
+    retainedIdleId = null;
     selectedId = id;
     resetQuestion();
   }
   const projectOf = (item) => item.projectId || 'questions';
-  function groups() {
-    return projects
-      .filter((p) => !focusedProjectId || p.id === focusedProjectId)
-      .map((p) => ({
-        ...p,
-        tasks: slots.filter(
-          (item) => projectOf(item) === p.id && (!attentionOnly || needsAttention(item) || item.completing),
-        ),
-      }));
+  const isActiveChat = (item) =>
+    (item?.sourceKind === 'chat-inventory' || directThread(item)) &&
+    (item.status === 'running' || needsAttention(item));
+  const inChatView = (item) =>
+    !activeChatsOnly ||
+    item.sourceKind !== 'chat-inventory' ||
+    isActiveChat(item) ||
+    item.id === retainedIdleId;
+  function groups(focus = focusedProjectId) {
+    const rows = new Map();
+    for (const project of projects) {
+      if (!focus || project.id === focus) rows.set(project.id, { ...project, tasks: [] });
+    }
+    for (const item of slots) {
+      if (inChatView(item) && (!attentionOnly || needsAttention(item) || item.completing))
+        rows.get(projectOf(item))?.tasks.push(item);
+    }
+    return [...rows.values()].filter((row) => !row.inventoryGroup || row.tasks.length);
+  }
+  function restoreProjectView() {
+    if (focusedProjectId && !groups().length) focusedProjectId = null;
   }
   function followSelection() {
     const rows = groups();
@@ -325,7 +356,8 @@ export function createSession(
         canFocus: !!focusTarget(item),
         canCloseTab: canCloseTab(item),
         canRecord: !!macControl && !!draftTargetUrl(item),
-        ...(directThread(item) && { sourceKind: item.sourceKind }),
+        ...(item.sourceKind && { sourceKind: item.sourceKind }),
+        ...(item.sourceKind === 'chat-inventory' && { inventorySource: item.inventorySource }),
         canDraft: !!draftTargetUrl(item),
         deliveryStatus: deliveryStatus.get(deliveryKey(item))?.message || threadReceipt(item)?.message,
         canDocs: !!item.docsUrl,
@@ -345,6 +377,7 @@ export function createSession(
       draft?.nonce,
       draft?.status,
       attentionOnly,
+      chatViewRevision,
     ]);
     return {
       ...grid,
@@ -355,7 +388,12 @@ export function createSession(
       scroll,
       optionPage,
       pending,
-      notice,
+      notice:
+        notice === choosePad && !grid.cells.some((cell) => !cell.completing)
+          ? activeChatsOnly && !attentionOnly && !focusedProjectId
+            ? 'No tasks in this view. Switch to All chats to see idle conversations.'
+            : 'No tasks match this view.'
+          : notice,
       receipt,
       draft: draft && {
         ...draft,
@@ -365,6 +403,9 @@ export function createSession(
       bank,
       page,
       attentionOnly,
+      activeChatsOnly,
+      activeChatCount,
+      chatgptActivityUnavailable,
       submitting,
       frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
     };
@@ -376,6 +417,8 @@ export function createSession(
     projects = [];
     records = [];
     loaded = false;
+    activeChatCount = 0;
+    chatgptActivityUnavailable = true;
     select(null);
     receipt = null;
     freshUntil = 0;
@@ -407,6 +450,7 @@ export function createSession(
           }
         }
         const before = identity(selected());
+        const wasActiveChat = isActiveChat(selected());
         const done = new Set(snapshot.completedIds || []);
         const active = latest.filter((item) => {
           if (item.status === 'done') done.add(item.id);
@@ -415,8 +459,27 @@ export function createSession(
             (source.listSnapshot || !settled.has(identity(item)))
           );
         });
-        slots = reconcileQueue(slots, active, done, Date.now());
+        // An enrolled conversation can ask again without changing its text revision.
+        // Only confirmed activity clears a prior read. An unavailable observation is inconclusive.
+        for (const item of active) {
+          if (directThread(item) && !needsAttention(item) && ['running', 'idle'].includes(item.status)) {
+            const key = viewKey(item);
+            if (viewed.delete(key)) onAttentionCleared(key);
+          }
+        }
+        slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
         records = slots.filter((item) => !item.completing);
+        activeChatCount = records.reduce((count, item) => count + Number(isActiveChat(item)), 0);
+        chatgptActivityUnavailable = snapshot.chatgptActivityUnavailable !== false;
+        const current = selected();
+        if (
+          activeChatsOnly &&
+          current?.sourceKind === 'chat-inventory' &&
+          current.status === 'idle' &&
+          (wasActiveChat || current.id === retainedIdleId)
+        )
+          retainedIdleId = current.id;
+        else retainedIdleId = null;
         for (const item of records) reconcileThreadReceipt(item);
         if (
           (draftTarget && draftTargetUrl(selected()) !== draftTarget.url) ||
@@ -433,7 +496,12 @@ export function createSession(
         const available = new Map((snapshot.projects || []).map((p) => [p.id, p]));
         for (const item of slots) {
           const id = projectOf(item);
-          if (!available.has(id)) available.set(id, { id, name: item.projectName || id });
+          if (!available.has(id))
+            available.set(id, {
+              id,
+              name: item.projectName || id,
+              inventoryGroup: item.sourceKind === 'chat-inventory',
+            });
         }
         projects = projects
           .filter((p) => available.has(p.id))
@@ -443,9 +511,9 @@ export function createSession(
             return current;
           })
           .concat([...available.values()]);
-        if (!projects.some((p) => p.id === focusedProjectId)) focusedProjectId = null;
-        if (!loaded) select(records[0]?.id || null);
-        else if (selectedId && !selected()) select(null);
+        restoreProjectView();
+        if (!loaded) select(records.find(inChatView)?.id || null);
+        else if (selectedId && (!current || !inChatView(current))) select(null);
         else if (identity(selected()) !== before) resetQuestion();
         if (followed) followSelection();
         animate();
@@ -462,7 +530,7 @@ export function createSession(
           notice = receipt
             ? `Recorded: ${receipt.label}. No open questions.`
             : 'No open tasks for this viewer.';
-        else if (!pending && !receipt) notice = 'Choose a pad to inspect its task.';
+        else if (!pending && !receipt) notice = choosePad;
       } catch {
         unavailable();
       }
@@ -516,9 +584,19 @@ export function createSession(
         if (selected()) followSelection();
         break;
       }
+      case 'toggleChatView':
+        activeChatsOnly = !activeChatsOnly;
+        chatViewRevision++;
+        retainedIdleId = null;
+        if (item && !inChatView(item)) select(null);
+        restoreProjectView();
+        if (selected()) followSelection();
+        else bank = page = 0;
+        break;
       case 'attention':
         attentionOnly = !attentionOnly;
         select(null);
+        restoreProjectView();
         break;
       case 'bank':
         bank = Math.max(0, Math.min(layout().banks - 1, bank + delta));
