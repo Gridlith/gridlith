@@ -17,10 +17,23 @@ struct GitHubReview: Equatable {
     }
 }
 
+func paperclipIssueURL(_ raw: String, origin: String?) -> URL? {
+    guard let origin, let base = URLComponents(string: origin), var c = URLComponents(string: raw),
+          let host = c.host, host.lowercased() == base.host?.lowercased(),
+          let scheme = c.scheme, scheme == base.scheme, scheme == "https" || (scheme == "http" && isLoopbackHost(host)),
+          (c.port ?? (scheme == "https" ? 443 : 80)) == (base.port ?? (scheme == "https" ? 443 : 80)),
+          c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
+          c.percentEncodedPath.range(of: #"^/[A-Za-z0-9][A-Za-z0-9_-]{0,127}/issues/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z"#,
+                                     options: .regularExpression) != nil else { return nil }
+    c.host = host.lowercased()
+    return c.url
+}
+
 struct ChromeTab {
-    let review: GitHubReview
+    let url: URL
     let window: String
     let tab: String
+    let instance: String?
 }
 
 final class ReviewBrowser {
@@ -33,12 +46,22 @@ final class ReviewBrowser {
     private var askedForScrollPermission = false
     private let scroll: (pid_t, Int, CGRect) -> Bool
     private var current: ChromeTab?
+    private var focusedTabs: [URL:ChromeTab] = [:]
+    private let instance: () -> String?
+    private var closing = false
     private var revision = 0
     private var pending = 0
     private var checking = false
     var report: (String) -> Void = { _ in }
 
-    init(command: @escaping Command = ReviewBrowser.chrome, front: @escaping () -> pid_t? = {
+    static func runningInstance() -> String? {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome")
+        guard apps.count == 1, let app = apps.first, let start = app.launchDate else { return nil }
+        return "\(app.processIdentifier):\(start.timeIntervalSince1970)"
+    }
+
+    init(instance: @escaping () -> String? = ReviewBrowser.runningInstance,
+         command: @escaping Command = ReviewBrowser.chrome, front: @escaping () -> pid_t? = {
         guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.google.Chrome" else { return nil }
         return app.processIdentifier
     }, checkPermission: @escaping () -> Bool = CGPreflightPostEventAccess,
@@ -65,7 +88,7 @@ final class ReviewBrowser {
         event.post(tap: .cghidEventTap)
         return true
     }) {
-        self.command = command; self.front = front; self.scroll = scroll
+        self.instance = instance; self.command = command; self.front = front; self.scroll = scroll
         self.checkPermission = checkPermission; self.requestPermission = requestPermission
     }
 
@@ -85,30 +108,67 @@ final class ReviewBrowser {
                     return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 } catch { return nil }
             }
-            let value = args.first == "focus" ? focusReviewWindow(args[1], perform: run) : run(args)
+            let value: String?
+            if args.first == "focus" {
+                value = focusReviewWindow(args[1], perform: run)
+            } else if args.first == "close" {
+                value = closeReviewWindow(args[1], trackedTab: args.count == 4 ? args[3] : nil) { command in
+                    guard runningInstance() == args[2] else { return nil }
+                    return run(command)
+                }
+            } else { value = run(args) }
             DispatchQueue.main.async { completion(value) }
         }
     }
 
-    func reset() { current = nil; revision += 1; pending = 0; checking = false }
+    private func invalidate() { current = nil; revision += 1; pending = 0; checking = false; closing = false }
+    func reset() { invalidate(); focusedTabs.removeAll() }
 
-    func focus(_ review: GitHubReview) {
-        reset()
+    func focus(_ url: URL) {
+        invalidate()
         let request = revision
-        command(["focus", review.url.absoluteString]) { result in
+        command(["focus", url.absoluteString]) { result in
             guard self.revision == request else { return }
             let parts = result?.split(separator: ":") ?? []
             guard parts.count == 2, parts.allSatisfy({ Int($0) != nil }) else {
                 self.report("Use a regular Google Chrome window and allow Gridlith under Privacy & Security → Automation.")
                 return
             }
-            self.current = ChromeTab(review: review, window: String(parts[0]), tab: String(parts[1]))
+            let tab = ChromeTab(url: url, window: String(parts[0]), tab: String(parts[1]), instance: self.instance())
+            self.current = tab
+            self.focusedTabs[url] = tab
+        }
+    }
+
+    func close(_ url: URL) {
+        guard !closing else { return }
+        guard let process = instance() else { report("Chrome is not running. No tab closed."); return }
+        var args = ["close", url.absoluteString, process]
+        if let tab = focusedTabs[url] {
+            guard tab.instance == process else { report("Chrome restarted. Press Focus before closing this tab."); return }
+            args.append(tab.tab)
+        }
+        closing = true
+        let request = revision
+        command(args) { result in
+            guard self.revision == request else { return }
+            self.closing = false
+            if result == "pending" {
+                self.report("Chrome still shows the tab. Check the browser for a close prompt.")
+                return
+            }
+            guard result == "closed" else {
+                self.report("No verified matching Chrome tab closed. Press Focus to select the destination.")
+                return
+            }
+            if self.current?.url == url { self.invalidate() }
+            self.report("Closed the matching Chrome tab.")
         }
     }
 
     func move(_ review: GitHubReview, delta: Int) {
         guard delta != 0 else { return }
-        guard let tab = current, tab.review == review, front() != nil else {
+        guard let tab = current, tab.url == review.url, front() != nil else {
             report("Press Focus to bring this review to the front before scrolling.")
             return
         }

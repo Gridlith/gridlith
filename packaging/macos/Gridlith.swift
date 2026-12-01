@@ -537,14 +537,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 while let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end])
                     pending.removeSubrange(...end)
-                    DispatchQueue.main.async { self.receive(line, from: proc, demo: settings == nil) }
+                    DispatchQueue.main.async { self.receive(line, from: proc, settings: settings) }
                 }
                 if pending.count > 65536 { return }
             }
         }
     }
 
-    func receive(_ line: Data, from proc: Process, demo: Bool) {
+    private func chromeIsDefault(for url: URL) -> Bool {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return false }
+        return Bundle(url: app)?.bundleIdentifier == "com.google.Chrome"
+    }
+
+    func receive(_ line: Data, from proc: Process, settings: Settings?) {
         guard host === proc, proc.isRunning,
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         if let url = object["url"] as? String, let address = URL(string: url),
@@ -552,14 +557,21 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
            address.user == nil, address.password == nil {
             if pairingRequests == 0 { return }
             pairingRequests = max(0, pairingRequests - 1)
-            status.stringValue = demo ? "Demo running" : "Paperclip project running"
+            status.stringValue = settings == nil ? "Demo running" : "Paperclip project running"
             NSWorkspace.shared.open(address)
         }
         if let raw = object["focusUrl"] as? String {
-            if let review = GitHubReview(raw) { reviewBrowser.focus(review) }
-            else if let url = URL(string: raw), url.user == nil, url.password == nil,
-                    url.scheme == "https" || (url.scheme == "http" && isLoopbackHost(url.host ?? "")) {
-                reviewBrowser.reset(); NSWorkspace.shared.open(url)
+            if let review = GitHubReview(raw) { reviewBrowser.focus(review.url) }
+            else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
+                if chromeIsDefault(for: url) { reviewBrowser.focus(url) }
+                else { reviewBrowser.reset(); NSWorkspace.shared.open(url) }
+            }
+        }
+        if let raw = object["closeFocusUrl"] as? String {
+            if let review = GitHubReview(raw) { reviewBrowser.close(review.url) }
+            else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
+                if chromeIsDefault(for: url) { reviewBrowser.close(url) }
+                else { reviewBrowser.report("Close tab is available for Paperclip in Google Chrome.") }
             }
         }
         if let scroll = object["pageScroll"] as? [String: Any], let raw = scroll["url"] as? String,
