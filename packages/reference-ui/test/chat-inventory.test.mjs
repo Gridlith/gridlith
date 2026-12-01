@@ -631,3 +631,33 @@ test('the idle-only Active view offers All chats immediately and reflects a filt
   await session.act({ type: 'attention', frameKey: session.frame().frameKey });
   assert.match(session.frame().notice, /No tasks match/);
 });
+
+test('a live imported chat re-arms after a confirmed idle observation on the same collector timestamp', async () => {
+  const persisted = new Set();
+  const data = inventory([chat(1, { state: 'idle' })]);
+  const enrolled = inventorySnapshot(data, [], [], now).items;
+  let state = 'attention';
+  const observe = async () => new Map([[uuid(1), { state, observedAt: now }]]);
+  const open = () =>
+    createSession(
+      { list: () => applyCodexActivity(enrolled, observe, () => now) },
+      {
+        viewed: new Set(persisted),
+        onViewed: (key) => persisted.add(key),
+        onAttentionCleared: (key) => persisted.delete(key),
+      },
+    );
+  let session = open();
+  await session.refresh();
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey });
+  assert.equal(session.frame().cells[0].unread, false);
+  session = open();
+  await session.refresh();
+  assert.equal(session.frame().cells[0].unread, false);
+  state = 'idle';
+  await session.refresh();
+  assert.equal(persisted.size, 0);
+  state = 'attention';
+  await session.refresh();
+  assert.equal(session.frame().cells[0].unread, true);
+});
