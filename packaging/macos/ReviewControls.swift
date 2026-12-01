@@ -25,6 +25,76 @@ func codexThreadURL(_ raw: String) -> URL? {
     return URL(string: raw)
 }
 
+func chatWebURL(_ raw: String) -> URL? {
+    let prefix = "https://chatgpt.com/c/"
+    guard raw.hasPrefix(prefix), let id = UUID(uuidString: String(raw.dropFirst(prefix.count))),
+          raw == prefix + id.uuidString.lowercased() else { return nil }
+    return URL(string: raw)
+}
+
+// Retain the exact window AX object obtained after the app opens a registered chat.
+// Desktop windows can host several chats, so the operator confirms the current
+// window title before the window's own close button is pressed.
+final class ChatFocusWindow {
+    private var target: (URL, NSRunningApplication, AXUIElement)?
+    private var confirmation: (String, TimeInterval)?
+    private var generation = 0
+    var report: (String) -> Void = { _ in }
+
+    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private func element(_ parent: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = attribute(parent, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    func reset() { generation += 1; target = nil; confirmation = nil }
+
+    func focus(_ url: URL) {
+        reset()
+        let request = generation
+        guard let location = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
+            report("Install the Codex desktop app to focus this chat."); return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: location, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                guard request == self.generation else { return }
+                guard error == nil, let app, !app.isTerminated else { self.report("Could not focus the selected chat."); return }
+                guard AXIsProcessTrusted(), app.isActive,
+                      let window = self.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute) else {
+                    self.report("To enable Close window, allow Gridlith in Accessibility and press Focus again."); return
+                }
+                self.target = (url, app, window)
+            }
+        }
+    }
+
+    func close(_ url: URL) {
+        guard let (expected, app, window) = target, expected == url, !app.isTerminated,
+              let title = attribute(window, kAXTitleAttribute) as? String,
+              let button = element(window, kAXCloseButtonAttribute),
+              attribute(button, kAXEnabledAttribute) as? Bool == true else {
+            report("Press Focus on this chat first so Gridlith can identify its window."); return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard confirmation?.0 == title, now <= (confirmation?.1 ?? 0) else {
+            confirmation = (title, now + 8)
+            report("Press Close again to close the window “" + String(title.prefix(72)) + "”.")
+            return
+        }
+        confirmation = nil
+        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+            report("The chat window declined Close."); return
+        }
+        reset()
+        report("Requested window close. Check the app for any save prompt.")
+    }
+}
+
 func paperclipIssueURL(_ raw: String, origin: String?) -> URL? {
     guard let origin, let base = URLComponents(string: origin), var c = URLComponents(string: raw),
           let host = c.host, host.lowercased() == base.host?.lowercased(),

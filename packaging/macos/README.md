@@ -57,3 +57,9 @@ GitHub review links use Chrome. Paperclip issue links use the default browser, w
 Use **Manage rows…** in the Gridlith menu or Settings to open the row picker for the current portfolio. Add the projects and thread destinations you want on the matrix there.
 
 On a thread pad, **Focus** opens that exact conversation in the Codex desktop app. Hold **Record** to dictate or enter a message in Session matrix. **Reply to thread** shows the conversation destination and exact wording. Press the upper-right **Confirm** to submit. **Queued for thread** means the reply is waiting for delivery. **Delivered to thread** appears after the thread connection acknowledges it.
+
+### Grouped desktop chats
+
+The local portfolio can load a complete, owner-only desktop chat inventory. Each unarchived chat has a stable pad. An explicit project or workstream binding takes precedence over its native project. Unassigned conversations share **Other chats**. The real PR project and any enrolled reply-enabled chats keep their rows. Running work breathes blue every three seconds. Idle chats are green, attention is red and stale observations are gray. The web view respects reduced-motion settings.
+
+For GitHub, Paperclip in Chrome, or a ChatGPT web chat, press **Close** directly above **Focus** on Push (second from the right above the display), or use the button beside **Focus** in the matrix. For a Codex chat, press **Focus** first. Press **Close**, check the Mac window title on the controller, then press **Close** again within eight seconds. This closes the captured window and preserves the chat and pad. Allow Gridlith in macOS Accessibility for native window control.
