@@ -127,6 +127,14 @@ int main(void) {
         message[@"canChangeMode"]=@YES;
         message[@"mode"]=@"comment"; message[@"canConfirm"]=@NO;
         assert(buttonColor(shortFrame,21)==126 && !actionFor(shortFrame,0,0xb0,109,127));
+        NSDictionary *publicDraft=[message copy];
+        message[@"mode"]=@"thread"; message[@"canChangeMode"]=@NO; message[@"canConfirm"]=@YES;
+        shortItem[@"sourceKind"]=@"codex-thread"; shortItem[@"canRecord"]=@YES;
+        assert(buttonColor(shortFrame,86) && !buttonColor(shortFrame,20) && !buttonColor(shortFrame,21));
+        assert(!actionFor(shortFrame,0,0xb0,79,1) && !actionFor(shortFrame,0,0xb0,108,127));
+        assert([actionFor(shortFrame,0,0xb0,109,127)[@"type"] isEqual:@"draftConfirm"]);
+        shortFrame[@"draft"]=publicDraft;
+        [shortItem removeObjectForKey:@"sourceKind"]; [shortItem removeObjectForKey:@"canRecord"];
         NSData *preview=renderFrame(shortFrame,&maxAgain);
         assert(maxAgain>=2 && ![preview isEqual:withoutAnswer]);
         shortFrame[@"scroll"]=@(maxAgain);

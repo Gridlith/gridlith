@@ -65,14 +65,15 @@ function renderComposer(frame, item) {
   preview.onclick = () => send({ type: 'draftEdit', text: editor.value, frameKey: frame.frameKey });
   controls.append(preview);
   if (draft) {
-    for (const [mode, label] of [
-      ['agent', 'Ask agent'],
-      ['comment', 'Post comment'],
-    ]) {
-      controls.append(
-        button(label, { type: 'draftMode', mode }, dirty || !draft.canChangeMode, draft.mode === mode),
-      );
-    }
+    if (draft.mode !== 'thread')
+      for (const [mode, label] of [
+        ['agent', 'Ask agent'],
+        ['comment', 'Post comment'],
+      ]) {
+        controls.append(
+          button(label, { type: 'draftMode', mode }, dirty || !draft.canChangeMode, draft.mode === mode),
+        );
+      }
     $('draft-confirm').append(
       button(
         'Confirm',
@@ -169,7 +170,9 @@ function render(frame) {
     body.append(title, ` ${item.text}`);
     if (state.draft) {
       const { mode, destination, text, url } = state.draft;
-      body.replaceChildren(node('h2', mode === 'comment' ? 'Post comment' : 'Ask agent'));
+      body.replaceChildren(
+        node('h2', { thread: 'Reply to thread', comment: 'Post comment', agent: 'Ask agent' }[mode]),
+      );
       body.append(
         `\n${destination || (mode === 'agent' ? 'An assigned Paperclip agent is required.' : 'Destination unavailable')}`,
       );

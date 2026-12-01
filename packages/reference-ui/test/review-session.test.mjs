@@ -687,3 +687,116 @@ for (const status of ['sent', 'unknown']) {
     assert.equal(calls, 1);
   });
 }
+
+test('thread dictation and typed replies preview one direct destination then reconcile its receipt', async () => {
+  const threadId = '12345678-abcd-1234-9876-123456789abc';
+  const url = `codex://threads/${threadId}`;
+  const item = {
+    id: `codex:${threadId}`,
+    threadId,
+    sourceKind: 'codex-thread',
+    sourceUrl: url,
+    threadDestination: 'Operations thread',
+    title: 'Operations',
+    text: 'What next?',
+    options: [],
+    revision: 'one',
+  };
+  const commands = [],
+    opened = [],
+    sent = [];
+  const s = createSession(
+    { list: async () => [item] },
+    {
+      macControl: (command) => commands.push(command),
+      openLink: async (target, kind) => opened.push([target.sourceUrl, kind]),
+      dispatchDraft: async (intent) => {
+        sent.push(intent);
+        return { status: 'queued' };
+      },
+    },
+  );
+  const act = (type, data = {}, physical = true) =>
+    s.act({ type, frameKey: s.frame().frameKey, ...data }, physical);
+  await s.refresh();
+  assert.equal(s.frame().items[0].canRecord, true);
+  assert.equal(s.frame().items[0].canDraft, true);
+  assert.equal(s.frame().items[0].canCloseTab, false);
+  await act('focus');
+  await act('closeTab');
+  await act('pageScroll', { delta: 1 });
+  assert.deepEqual(opened, [[url, 'focus']]);
+  assert.deepEqual(commands, []);
+  await act('record', { pressed: true });
+  const captured = commands[0].record;
+  assert.equal(captured.url, url);
+  s.updateDraft({ ...captured, text: ' From Wispr\n' });
+  assert.equal(s.frame().draft.mode, 'thread');
+  assert.equal(s.frame().draft.destination, 'Operations thread');
+  assert.equal(s.frame().draft.canChangeMode, false);
+  const nonce = s.frame().draft.nonce;
+  await act('draftMode', { mode: 'comment' });
+  assert.equal(s.frame().draft.nonce, nonce);
+  await act('record', { pressed: false });
+  await act('draftEdit', { text: '  Updated wording\n' });
+  await act('draftConfirm', { nonce });
+  assert.equal(sent.length, 0);
+  const latest = s.frame().draft.nonce;
+  await act('draftConfirm', { nonce: latest });
+  assert.equal(sent[0].mode, 'thread');
+  assert.equal(sent[0].text, '  Updated wording\n');
+  assert.equal(s.frame().draft.status, 'queued');
+  assert.equal(s.frame().items[0].deliveryStatus, 'Queued for thread');
+  item.deliveryReceipt = { requestId: 'another-request', status: 'accepted' };
+  await s.refresh();
+  assert.equal(s.frame().draft.status, 'queued');
+  item.deliveryReceipt = { requestId: latest, status: 'accepted' };
+  await s.refresh();
+  assert.equal(s.frame().draft.status, 'sent');
+  assert.equal(s.frame().items[0].deliveryStatus, 'Delivered to thread');
+  assert.equal(s.frame().cells.length, 1);
+  await act('draftConfirm', { nonce: latest });
+  assert.equal(sent.length, 1);
+});
+
+test('a direct source with a malformed URL has no draft or focus controls', async () => {
+  for (const sourceUrl of [
+    'https://github.com/example/repo/pull/1',
+    'codex://threads/invalid',
+    'codex://threads/12345678-abcd-1234-9876-123456789abc\n',
+  ]) {
+    const s = createSession(
+      {
+        list: async () => [
+          {
+            id: 'direct',
+            sourceKind: 'codex-thread',
+            sourceUrl,
+            title: 'Thread',
+            text: '',
+            options: [],
+            revision: 'a',
+          },
+        ],
+      },
+      {
+        macControl: () => assert.fail(),
+        openLink: () => assert.fail(),
+        dispatchDraft: () => assert.fail(),
+      },
+    );
+    await s.refresh();
+    const item = s.frame().items[0];
+    assert.equal(item.canRecord, false);
+    assert.equal(item.canDraft, false);
+    assert.equal(item.canFocus, false);
+    for (const event of [
+      { type: 'focus' },
+      { type: 'closeTab' },
+      { type: 'record', pressed: true },
+      { type: 'draftEdit', text: 'hello' },
+    ])
+      await s.act({ ...event, frameKey: s.frame().frameKey }, true);
+    assert.equal(s.frame().draft, undefined);
+  }
+});
