@@ -21,7 +21,7 @@ static NSDictionary *cellForNote(NSDictionary *frame, uint8_t note) {
     return nil;
 }
 
-uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed) {
+uint16_t padLight(NSDictionary *frame, uint8_t note) {
     NSDictionary *cell = cellForNote(frame,note);
     if (cell) {
         if ([cell[@"completing"] boolValue]) {
@@ -32,7 +32,7 @@ uint16_t padLight(NSDictionary *frame, uint8_t note, uint8_t regularRed) {
         id attention = cell[@"attention"];
         if (attention && ![attention isEqual:@"none"] && ![attention isEqual:@NO]) {
             bool high = [cell[@"priority"] isEqual:@"high"];
-            uint16_t color = high ? 127 : regularRed;
+            const uint16_t color = 127;
             return [cell[@"unread"] boolValue] ? (high ? HighBlink : RegularBlink) | color : color;
         }
         if ([cell[@"status"] isEqual:@"running"]) return RunningBlue;
