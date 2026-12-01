@@ -62,7 +62,8 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSDictionary *item = selectedItem(frame);
     NSDictionary *draft=selectedDraft(frame);
     NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
-    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", buttonColor(frame,108) ? @"Close tab" : @"", buttonColor(frame,109) ? @"Confirm" : @""];
+    BOOL desktopChat = [item[@"sourceKind"] isEqual:@"codex-thread"] || [item[@"inventorySource"] isEqual:@"codex"];
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", @"", @"", @"", @"", buttonColor(frame,108) ? (desktopChat ? @"Close window" : @"Close tab") : @"", buttonColor(frame,109) ? @"Confirm" : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *position = [NSString stringWithFormat:@"%@  ·  Tasks %ld/%ld  ·  Projects %ld/%ld",

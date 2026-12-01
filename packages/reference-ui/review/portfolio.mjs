@@ -25,7 +25,11 @@ function docs(value, approved) {
   );
   return url.href;
 }
-export function portfolioStore(config, dir = join(homedir(), 'Library', 'Application Support', 'Gridlith')) {
+export function portfolioStore(
+  config,
+  dir = join(homedir(), 'Library', 'Application Support', 'Gridlith'),
+  refreshCatalog,
+) {
   if (typeof process.getuid !== 'function')
     throw Error('Local project registration requires POSIX file ownership.');
   const path = join(dir, 'portfolio.json');
@@ -168,7 +172,15 @@ export function portfolioStore(config, dir = join(homedir(), 'Library', 'Applica
     }
     return undefined;
   }
-  return { load, add, readHandoff, loadInventory: () => loadChatInventory(config, dir) };
+  return {
+    load,
+    add,
+    readHandoff,
+    loadInventory: async (threads = []) => {
+      const snapshot = await loadChatInventory(config, dir);
+      return refreshCatalog ? refreshCatalog(snapshot, threads) : snapshot;
+    },
+  };
 }
 
 export function createPortfolio(config, { store, createProject, createThread, observeCodex }) {
@@ -235,7 +247,11 @@ export function createPortfolio(config, { store, createProject, createThread, ob
     }
     // Read-only inventory never registers a provider mutation route.
     try {
-      const chats = inventorySnapshot(await store.loadInventory?.(), projects, settings.threads);
+      const chats = inventorySnapshot(
+        await store.loadInventory?.(settings.threads),
+        projects,
+        settings.threads,
+      );
       for (const project of chats.projects) projects.push(project);
       for (const chat of await applyCodexActivity(chats.items, observeCodex)) items.push(chat);
     } catch {
