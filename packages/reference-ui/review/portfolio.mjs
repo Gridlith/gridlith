@@ -19,7 +19,7 @@ function docs(value, approved) {
     !url.username &&
       !url.password &&
       url.protocol === 'https:' &&
-      approved.includes(url.href) &&
+      approved.some((entry) => URL.canParse(entry) && new URL(entry).href === url.href) &&
       /^\/d\/[\w-]+\/?$/.test(url.pathname),
   );
   return url.href;
@@ -173,8 +173,7 @@ export function portfolioStore(config, dir = join(homedir(), 'Library', 'Applica
 export function createPortfolio(config, { store, createProject, createThread }) {
   const uncertainReceipts = new Map();
   let routes = new Map(),
-    documents = new Map(),
-    sources = new Map();
+    documents = new Map();
   const accounts = new Map();
   async function project(id, docsUrl) {
     const key = JSON.stringify([id, docsUrl]);
@@ -187,7 +186,7 @@ export function createPortfolio(config, { store, createProject, createThread }) 
     }
   }
   async function listSnapshot() {
-    const settings = await store.load();
+    const settings = await store.load().catch(() => ({ projects: [], threads: [] }));
     const rows = new Map([[config.projectId, { projectId: config.projectId, docsUrl: config.docsUrl }]]);
     for (const p of settings.projects) rows.set(p.projectId, p);
     const entries = [...rows.values()].map((p) => ({
@@ -197,8 +196,11 @@ export function createPortfolio(config, { store, createProject, createThread }) 
     }));
     for (const thread of settings.threads) {
       const id = `codex-project:${thread.threadId}`;
-      if (!sources.has(id)) sources.set(id, createThread(thread, { readHandoff: store.readHandoff }));
-      entries.push({ id, title: thread.title, get: () => sources.get(id) });
+      entries.push({
+        id,
+        title: /\p{Cc}/u.test(thread.title) ? 'Chat' : thread.title,
+        get: () => createThread(thread, { readHandoff: store.readHandoff }),
+      });
     }
     const results = await Promise.all(
       entries.map(async (e) => {
