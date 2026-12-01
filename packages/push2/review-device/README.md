@@ -13,6 +13,7 @@ The macOS application launches this native Apple Silicon helper, writes session 
 | First six buttons below the display | Select or switch the highlighted answer. Page Left and Page Right switch sets of six.                     |
 | Last two buttons below the display  | Focus the selected source (seventh) or select the next request (far right).                               |
 | First two buttons above the display | Filter for attention (first) or open the selected document (second).                                      |
+| Third button above the display      | Toggle Active chats and All chats. The header shows the current view and active count.                     |
 | Seventh button above the display    | Close the Chrome tab for the selected PR or Paperclip issue on the Mac. The button sits above Focus.      |
 | Last button above the display       | Confirm the displayed answer.                                                                             |
 | Scene buttons beside the pads       | Focus the project on that row. Press its button again to return to the project matrix.                    |

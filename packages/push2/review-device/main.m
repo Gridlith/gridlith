@@ -33,7 +33,7 @@ static io_connect_t powerRoot;
 static volatile sig_atomic_t stopping;
 static double lastWrite, lastTry;
 static uint16_t padLEDs[64];
-static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,RecordCC,102,103,108,109};
+static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,RecordCC,102,103,ChatViewCC,108,109};
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
@@ -392,8 +392,10 @@ static bool validFrame(id frame) {
     if (![frame isKindOfClass:NSDictionary.class] || !stringField(frame[@"frameKey"]).length
         || ![frame[@"items"] isKindOfClass:NSArray.class] || ![frame[@"cells"] isKindOfClass:NSArray.class]
         || [frame[@"cells"] count]>64) return false;
-    for (NSString *key in @[@"bank",@"banks",@"page",@"pages",@"canNext",@"submitting",@"attentionOnly"])
+    for (NSString *key in @[@"bank",@"banks",@"page",@"pages",@"canNext",@"submitting",@"attentionOnly",@"activeChatsOnly",@"chatgptActivityUnavailable"])
         if (frame[key] && ![frame[key] isKindOfClass:NSNumber.class]) return false;
+    if (frame[@"activeChatsOnly"] && (![frame[@"activeChatCount"] isKindOfClass:NSNumber.class] ||
+        [frame[@"activeChatCount"] integerValue]<0)) return false;
     for (NSString *key in @[@"optionPage",@"scroll"]) {
         if (![frame[key] isKindOfClass:NSNumber.class] || [frame[key] integerValue]<0
             || [frame[key] integerValue]>1000000) return false;

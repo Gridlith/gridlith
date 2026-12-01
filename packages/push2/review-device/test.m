@@ -158,7 +158,21 @@ int main(void) {
         assert(buttonColor(frame,108)==122);
         assert(([actionFor(frame,maximum,0xb0,108,127) isEqual:@{@"type":@"closeTab",@"frameKey":@"v1"}]));
         assert(!actionFor(frame,maximum,0xb0,108,0));
+        assert(!buttonColor(frame,ChatViewCC));
+        frame[@"activeChatsOnly"]=@YES; frame[@"activeChatCount"]=@4;
+        NSData *activeView=renderFrame(frame,&maxAgain);
+        assert(buttonColor(frame,ChatViewCC)==126);
+        NSDictionary *toggle=actionFor(frame,maximum,0xb0,ChatViewCC,127);
+        assert(([toggle isEqual:@{@"type":@"toggleChatView",@"frameKey":@"v1"}]));
+        assert(!actionFor(frame,maximum,0xb0,ChatViewCC,0));
+        frame[@"activeChatsOnly"]=@NO;
+        assert(buttonColor(frame,ChatViewCC)==123 && ![activeView isEqual:renderFrame(frame,&maxAgain)]);
+        frame[@"chatgptActivityUnavailable"]=@YES;
+        NSData *unavailableView=renderFrame(frame,&maxAgain);
+        frame[@"activeChatCount"]=@0;
+        assert(![unavailableView isEqual:renderFrame(frame,&maxAgain)]);
         frame[@"submitting"]=@YES;
+        assert(!buttonColor(frame,ChatViewCC) && !actionFor(frame,maximum,0xb0,ChatViewCC,127));
         assert(!buttonColor(frame,108) && !actionFor(frame,maximum,0xb0,108,127));
         puts("Push 2 frame, bulk transfer and action mapping passed.");
     }

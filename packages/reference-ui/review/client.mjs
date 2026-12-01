@@ -98,6 +98,21 @@ function render(frame) {
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
     button('Next question', { type: 'next' }, state.canNext === false),
   );
+  if (typeof state.activeChatsOnly === 'boolean') {
+    const view = button(
+      state.activeChatsOnly ? 'Active chats' : 'All chats',
+      { type: 'toggleChatView' },
+      state.submitting,
+      state.activeChatsOnly,
+    );
+    view.title = state.activeChatsOnly ? 'Switch to all chats' : 'Switch to active chats';
+    const summary = node(
+      'span',
+      `${state.activeChatCount} active${state.chatgptActivityUnavailable ? ' · ChatGPT activity unavailable' : ''}`,
+    );
+    summary.className = 'chat-view-status';
+    controls.prepend(view, summary);
+  }
   $('bank-position').textContent = `Tasks ${state.bank + 1} / ${state.banks}`;
   $('page-position').textContent = `Projects ${state.page + 1} / ${state.pages}`;
   const directions = [

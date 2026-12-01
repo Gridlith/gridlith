@@ -13,4 +13,4 @@ NSDictionary *selectedDraft(NSDictionary *frame);
 NSDictionary *selectedItem(NSDictionary *frame);
 NSString *stringField(id value);
 
-enum { ReviewScrollCC = 78, MasterScrollCC = 79, RecordCC = 86 };
+enum { ChatViewCC = 104, ReviewScrollCC = 78, MasterScrollCC = 79, RecordCC = 86 };
