@@ -67,6 +67,7 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     switch (cc) {
         case RecordCC: return [item[@"canRecord"] boolValue] ? 127 : 0;
         case 26: return [item[@"canFocus"] boolValue] ? 122 : 0;
+        case 108: return [item[@"canCloseTab"] boolValue] ? 122 : 0;
         case 103: return [item[@"canDocs"] boolValue] ? 122 : 0;
         case 44: return [frame[@"bank"] integerValue] > 0 ? 127 : 0;
         case 45: return [frame[@"bank"] integerValue]+1 < [frame[@"banks"] integerValue] ? 127 : 0;
@@ -124,6 +125,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     } else {
         switch (key) {
             case 26: out[@"type"] = @"focus"; break;
+            case 108: out[@"type"] = @"closeTab"; break;
             case 103: out[@"type"] = @"docs"; break;
             case 102: out[@"type"] = @"attention"; break;
             case 27: out[@"type"] = @"next"; break;

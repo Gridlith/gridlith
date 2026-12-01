@@ -39,6 +39,7 @@ export function createSession(
     };
     notice = `Answer recorded: ${intent.label}`;
   }
+  const focusTarget = (item) => item?.primaryUrl || item?.sourceUrl;
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
   const viewKey = (item) =>
@@ -242,7 +243,8 @@ export function createSession(
         revision: item.revision,
         options: item.options,
         project: item.projectName || item.projectId || 'Questions',
-        canFocus: !!(item.primaryUrl || item.sourceUrl),
+        canFocus: !!focusTarget(item),
+        canCloseTab: !!macControl && !!focusTarget(item),
         canRecord: !!macControl && !!item.primaryUrl,
         canDraft: !!item.primaryUrl,
         deliveryStatus: deliveryStatus.get(deliveryKey(item)),
@@ -257,6 +259,7 @@ export function createSession(
       items.map((item) => item.revision),
       selectedId,
       identity(selected()),
+      focusTarget(selected()),
       optionPage,
       pending?.nonce,
       draft?.nonce,
@@ -510,6 +513,9 @@ export function createSession(
         heldFrame = event.frameKey;
         macControl({ record: { ...draftTarget, pressed: true } });
         break;
+      case 'closeTab':
+        if (macControl && focusTarget(item)) await openLink(item, 'closeTab');
+        return;
       case 'focus':
       case 'docs':
         if (item) {

@@ -616,3 +616,40 @@ test('interrupting device capture preserves preview but rejects late native text
   await press();
   assert.notEqual(commands.at(-1).record.key, first.key);
 });
+
+test('Close tab follows the current Focus destination on a Mac and rejects stale presses', async () => {
+  const issue = {
+    id: 'r1',
+    revision: '1',
+    title: 'Review',
+    text: '',
+    options: [],
+    primaryUrl: 'https://github.com/example/project/pull/1',
+    sourceUrl: 'http://127.0.0.1:3100/EX/issues/r1',
+  };
+  const source = { list: async () => [issue] };
+  const calls = [];
+  const openLink = (item, kind) => calls.push([kind, item.primaryUrl || item.sourceUrl]);
+  const session = createSession(source, { macControl() {}, openLink });
+  await session.refresh();
+  const event = () => ({ type: 'closeTab', frameKey: session.frame().frameKey });
+  const original = event();
+  assert.equal(session.frame().items[0].canCloseTab, true);
+  await session.act(original, true);
+  assert.deepEqual(calls, [['closeTab', issue.primaryUrl]]);
+  delete issue.primaryUrl;
+  await session.refresh();
+  await session.act(original);
+  assert.equal(calls.length, 1);
+  await session.act(event());
+  assert.deepEqual(calls[1], ['closeTab', issue.sourceUrl]);
+  const browserOnly = createSession(source, { openLink });
+  await browserOnly.refresh();
+  assert.equal(browserOnly.frame().items[0].canCloseTab, false);
+  await browserOnly.act({ type: 'closeTab', frameKey: browserOnly.frame().frameKey });
+  delete issue.sourceUrl;
+  await session.refresh();
+  assert.equal(session.frame().items[0].canCloseTab, false);
+  await session.act(event());
+  assert.equal(calls.length, 2);
+});

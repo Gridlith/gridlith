@@ -182,6 +182,7 @@ function render(frame) {
       button('Scroll up', { type: 'scroll', delta: -1 }),
       button('Scroll down', { type: 'scroll', delta: 1 }),
       button('Focus source', { type: 'focus' }, !item.canFocus),
+      button('Close tab', { type: 'closeTab' }, !item.canCloseTab || state.submitting),
       button('Open document', { type: 'docs' }, !item.canDocs),
     );
     detail.append(nav);
