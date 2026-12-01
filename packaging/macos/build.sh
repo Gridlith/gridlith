@@ -52,9 +52,11 @@ for file in "$repo"/packages/paperclip/review*.mjs; do
 done
 test -f "$runtime/packages/reference-ui/review/server.mjs"
 bash "$repo/packages/push2/review-device/build.sh" "$bin/gridlith-push2-device"
+cp "$here/ChromeReview.js" "$resources/"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+cp "$here/Gridlith.swift" "$scratch/main.swift"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos13.0 \
-  -module-cache-path "$scratch/modules" "$here/Gridlith.swift" -o "$app/Contents/MacOS/Gridlith"
+  -module-cache-path "$scratch/modules" "$scratch/main.swift" "$here/ReviewControls.swift" -o "$app/Contents/MacOS/Gridlith"
 codesign --force --sign - "$bin/gridlith-push2-device"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

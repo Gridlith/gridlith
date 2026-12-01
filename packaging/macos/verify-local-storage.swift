@@ -111,5 +111,58 @@ func verifyLocalViewerStorage() throws {
     rejects { try mixed.validate() }
     mixed.scope = "unknown"
     rejects { try mixed.validate() }
-    print("Private local storage and project scope checks passed.")
+    try verifyReviewControls()
+    print("Private local storage, project scope and Mac review controls passed.")
+}
+
+private func verifyReviewControls() throws {
+    let raw = "https://github.com/Example/Project/pull/7/files#diff"
+    let review = GitHubReview(raw)!
+    precondition(review.url.absoluteString == "https://github.com/example/project/pull/7")
+    for invalid in ["https://github.com.evil.test/a/b/pull/7", "https://user@github.com/a/b/issues/7",
+                    "https://github.com/a/../pull/7", "https://github.com/a/b/pull/0"] {
+        precondition(GitHubReview(invalid) == nil)
+    }
+    var commands: [[String]] = [], events: [Int] = []
+    var reply: ((String?) -> Void)?
+    var foreground: pid_t? = 42
+    let browser = ReviewBrowser(command: { args, fn in commands.append(args); reply = fn },
+                                front: { foreground }, scroll: { _, lines, _ in events.append(lines) })
+    browser.focus(review); reply?("1:2")
+    browser.move(review, delta: 1); precondition(commands.last?.suffix(2) == ["1","2"])
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3])
+    browser.move(review, delta: 2); reply?(""); precondition(events == [3])
+    browser.move(review, delta: 4); foreground = nil
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3])
+
+    let composer = ReplyComposer()
+    var keys: [Bool] = [], drafts: [[String]] = [], messages: [String] = []
+    composer.present = { _,_ in }; composer.editorFocused = { _,_ in true }
+    composer.canDictate = { "Permission required" }
+    composer.report = { messages.append($0) }
+    composer.sendModifier = { keys.append($0) }
+    composer.changed = { drafts.append([$0, $1, $2, $3]) }
+    func record(_ pressed: Bool, _ key: String = "generation", cancelled: Bool = false) {
+        composer.record(id: "issue", review: review, url: raw, key: key, pressed: pressed, cancelled: cancelled)
+    }
+    record(true); precondition(keys.isEmpty && messages == ["Permission required"])
+    let notification = Notification(name: NSText.didChangeNotification)
+    composer.field.string = #"a quoted draft " & <script>"#
+    composer.textDidChange(notification)
+    precondition(drafts.last == ["issue", raw, "generation", composer.field.string])
+    composer.field.string = String(repeating: "é", count: 6500)
+    composer.textDidChange(notification); precondition(drafts.last?.last == "" && messages.last!.contains("12 KiB"))
+    composer.canDictate = { nil }
+    record(true); record(false); record(true); record(false)
+    precondition(keys == [true])
+    record(true); record(false); precondition(keys == [true,false])
+    record(true)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+    record(false); precondition(keys == [true,false,true,false])
+    record(false, cancelled: true)
+    let count = drafts.count
+    composer.field.string = "stale"; composer.textDidChange(notification)
+    precondition(drafts.count == count)
 }

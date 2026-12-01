@@ -246,6 +246,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var hasPendingStorageChoice = false
     lazy var localKey = NSButton(checkboxWithTitle: "Store key as plaintext in a private file on this Mac", target: self, action: #selector(storageChoiceChanged))
     var menuItem: NSStatusItem!
+    let reviewBrowser = ReviewBrowser()
+    lazy var replyComposer = ReplyComposer()
+    let draftWrites = DispatchQueue(label: "dev.gridlith.operator.draft-writes")
+    var hostInput: FileHandle?
     var host: Process?
     var nextStart: (() -> Void)?
     var exiting = false
@@ -255,6 +259,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        reviewBrowser.report = { [weak self] in self?.status.stringValue = $0 }
+        replyComposer.report = { [weak self] in self?.status.stringValue = $0 }
+        replyComposer.changed = { [weak self] id, url, key, text in
+            guard let self, let input = self.hostInput, self.host?.isRunning == true,
+                  let data = try? JSONSerialization.data(withJSONObject: ["draft": ["id": id, "url": url, "key": key, "text": text]]) else { return }
+            self.draftWrites.async { try? input.write(contentsOf: data + Data([10])) }
+        }
         window.title = "Gridlith"
         window.isReleasedWhenClosed = false
         let body = NSStackView()
@@ -450,7 +461,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     func start(settings: Settings?, token: String?) {
         guard let resources = Bundle.main.resourceURL else { return }
         let proc = Process()
-        let pipe = Pipe()
+        let pipe = Pipe(), input = Pipe()
         let runtime = resources.appendingPathComponent("runtime")
         proc.executableURL = resources.appendingPathComponent("bin/node")
         proc.arguments = ["packages/reference-ui/review/server.mjs"]
@@ -459,15 +470,20 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                    "TMPDIR":NSTemporaryDirectory(), "GRIDLITH_DEVICE_HELPER":resources.appendingPathComponent("bin/gridlith-push2-device").path]
         if settings != nil { env["GRIDLITH_REVIEW_CONFIG"] = Settings.file.path }
         if let token { env["PAPERCLIP_READ_TOKEN"] = token }
+        env["GRIDLITH_MAC_CONTROLS"] = "1"
         proc.environment = env
         proc.standardOutput = pipe
-        proc.standardInput = FileHandle.nullDevice
+        proc.standardInput = input
         proc.standardError = FileHandle.nullDevice
         pairingRequests = -1
         updateDevice(state: nil, message: "")
         status.stringValue = "Starting " + (settings == nil ? "demo…" : "Paperclip project…")
         proc.terminationHandler = { p in DispatchQueue.main.async {
             guard self.host === p else { return }
+            self.reviewBrowser.reset()
+            self.replyComposer.reset()
+            if let input = self.hostInput { self.draftWrites.async { try? input.close() } }
+            self.hostInput = nil
             self.host = nil
             self.updateDevice(state: nil, message: "")
             if self.exiting { NSApp.reply(toApplicationShouldTerminate: true); return }
@@ -478,6 +494,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         } }
         do { try proc.run() } catch { status.stringValue = "Could not launch bundled Gridlith runtime."; return }
         host = proc
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        hostInput = input.fileHandleForWriting
         DispatchQueue.global(qos: .utility).async {
             var pending = Data()
             while true {
@@ -505,12 +523,29 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             status.stringValue = demo ? "Demo running" : "Paperclip project running"
             NSWorkspace.shared.open(address)
         }
+        if let raw = object["focusUrl"] as? String {
+            if let review = GitHubReview(raw) { reviewBrowser.focus(review) }
+            else if let url = URL(string: raw), url.user == nil, url.password == nil,
+                    url.scheme == "https" || (url.scheme == "http" && isLoopbackHost(url.host ?? "")) {
+                reviewBrowser.reset(); NSWorkspace.shared.open(url)
+            }
+        }
+        if let scroll = object["pageScroll"] as? [String: Any], let raw = scroll["url"] as? String,
+           let review = GitHubReview(raw), let delta = scroll["delta"] as? Int {
+            reviewBrowser.move(review, delta: delta)
+        }
+        if let record = object["record"] as? [String: Any], let id = record["id"] as? String,
+           let key = record["key"] as? String, !id.isEmpty, !key.isEmpty, key.utf8.count <= 512,
+           let raw = record["url"] as? String, let review = GitHubReview(raw), let pressed = record["pressed"] as? Bool {
+            replyComposer.record(id: id, review: review, url: raw, key: key, pressed: pressed, cancelled: record["cancelled"] as? Bool == true)
+        }
         if let message = object["deviceStatus"] as? String {
             updateDevice(state: object["deviceState"] as? String, message: message)
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let p = host, p.isRunning else { return .terminateNow }
+        replyComposer.reset()
         exiting = true
         nextStart = nil
         p.terminate()
