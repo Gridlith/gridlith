@@ -112,6 +112,7 @@ func verifyLocalViewerStorage() throws {
     mixed.scope = "unknown"
     rejects { try mixed.validate() }
     try verifyReviewControls()
+    verifyChromeProfileRouting()
     print("Private local storage, project scope and Mac review controls passed.")
 }
 
@@ -175,4 +176,37 @@ private func verifyReviewControls() throws {
     let count = drafts.count
     composer.field.string = "stale"; composer.textDidChange(notification)
     precondition(drafts.count == count)
+}
+
+private func verifyChromeProfileRouting() {
+    let url = "https://github.com/example/review/pull/1"
+    func exercise(_ names: [String: String], drift: Bool = false) -> ([String], String?) {
+        var current = "1", log: [String] = []
+        let result = focusReviewWindow(url, perform: { args in
+            log.append(args[0] + ":" + current)
+            switch args[0] {
+            case "prepare": return "1"
+            case "candidates": return #"{"original":"1","matches":["2","3"]}"#
+            case "raise", "restore":
+                if drift && args[0] == "restore" { return "" }
+                guard args[2] == current else { return "" }
+                current = args[3]; return "raised"
+            case "select": return current + ":7"
+            case "fallback": return current + ":9"
+            default: return nil
+            }
+        }, marker: {
+            guard let label = names[current] else { return nil }
+            return ChromeProfileMarker(label: label, window: current as NSString)
+        }, pause: {})
+        return (log, result)
+    }
+    let reused = exercise(["1":"Operator", "2":"Other", "3":"Operator"])
+    precondition(reused.1 == "3:7" && reused.0.contains("restore:2") && !reused.0.contains("select:2"))
+    let ambiguous = exercise(["1":"Operator", "2":"Other"])
+    precondition(ambiguous.1 == "1:9" && ambiguous.0.contains("restore:3") && !ambiguous.0.contains("select:3"))
+    let denied = exercise([:])
+    precondition(denied.0 == ["prepare:1", "fallback:1"])
+    let interrupted = exercise(["1":"Operator", "2":"Other"], drift: true)
+    precondition(interrupted.1 == nil && !interrupted.0.contains("fallback:2"))
 }

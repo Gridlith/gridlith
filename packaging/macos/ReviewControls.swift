@@ -55,20 +55,20 @@ final class ReviewBrowser {
     static func chrome(_ args: [String], completion: @escaping (String?) -> Void) {
         guard let script = Bundle.main.url(forResource: "ChromeReview", withExtension: "js") else { completion(nil); return }
         automationQueue.async {
-            let proc = Process(), out = Pipe()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            proc.arguments = ["-l", "JavaScript", script.path] + args
-            proc.standardOutput = out; proc.standardError = FileHandle.nullDevice
-            var result: String?
-            do {
-                try proc.run()
-                proc.waitUntilExit()
-                if proc.terminationStatus == 0 {
+            func run(_ arguments: [String]) -> String? {
+                let proc = Process(), out = Pipe()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                proc.arguments = ["-l", "JavaScript", script.path] + arguments
+                proc.standardOutput = out; proc.standardError = FileHandle.nullDevice
+                do {
+                    try proc.run()
                     let data = out.fileHandleForReading.readDataToEndOfFile()
-                    result = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            } catch {}
-            let value = result
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0 else { return nil }
+                    return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                } catch { return nil }
+            }
+            let value = args.first == "focus" ? focusReviewWindow(args[1], perform: run) : run(args)
             DispatchQueue.main.async { completion(value) }
         }
     }

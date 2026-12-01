@@ -13,6 +13,13 @@ function run(argv) {
   const target = resource(address);
   if (!target) throw Error('Unsupported resource');
   const chrome = Application('com.google.Chrome');
+  if (action === 'prepare') {
+    if (!chrome.running() || !chrome.windows.length) return '';
+    const win = chrome.windows[0];
+    if (win.mode() !== 'normal') return '';
+    chrome.activate();
+    return String(win.id());
+  }
   if (action === 'check') {
     if (!chrome.running() || !chrome.frontmost() || !chrome.windows.length) return '';
     const win = chrome.windows[0];
@@ -22,10 +29,42 @@ function run(argv) {
       ? JSON.stringify(win.bounds())
       : '';
   }
-  if (action !== 'focus') throw Error('Unsupported action');
+  if (['candidates', 'raise', 'select', 'restore', 'fallback'].includes(action)) {
+    if (!chrome.running() || !chrome.windows.length) return '';
+    const front = chrome.windows[0];
+    if (front.mode() !== 'normal') return '';
+    if (action === 'candidates') {
+      if (front.tabs().some((tab) => resource(tab.url()) === target)) return '';
+      return JSON.stringify({
+        original: String(front.id()),
+        matches: chrome
+          .windows()
+          .filter(
+            (win) =>
+              win.id() !== front.id() &&
+              win.mode() === 'normal' &&
+              win.tabs().some((tab) => resource(tab.url()) === target),
+          )
+          .map((win) => String(win.id())),
+      });
+    }
+    if (!chrome.frontmost() || String(front.id()) !== windowId) return '';
+    if (action === 'select') {
+      const index = front.tabs().findIndex((tab) => resource(tab.url()) === target);
+      if (index < 0) return '';
+      front.activeTabIndex = index + 1;
+      return `${front.id()}:${front.activeTab().id()}`;
+    }
+    if (action === 'raise' || action === 'restore') {
+      const candidate = chrome.windows().find((win) => win.mode() === 'normal' && String(win.id()) === tabId);
+      if (!candidate || (action === 'raise' && candidate.minimized())) return '';
+      candidate.index = 1;
+      return String(chrome.windows[0].id()) === tabId ? 'raised' : '';
+    }
+    // 'fallback' opens in the verified original normal window only.
+  } else if (action !== 'focus') throw Error('Unsupported action');
   if (!chrome.running()) chrome.launch();
-  // Chrome's scripting dictionary has no profile identifier. Stay in the front
-  // normal window rather than searching tabs across Chrome profiles.
+  // The native host separately verifies matching profiles before it uses select.
   if (!chrome.windows.length) chrome.windows.push(chrome.Window({ mode: 'normal' }));
   const win = chrome.windows[0];
   if (win.mode() !== 'normal') throw Error('Select a regular Chrome window');

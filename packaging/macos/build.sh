@@ -56,7 +56,7 @@ cp "$here/ChromeReview.js" "$resources/"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 cp "$here/Gridlith.swift" "$scratch/main.swift"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos13.0 \
-  -module-cache-path "$scratch/modules" "$scratch/main.swift" "$here/ReviewControls.swift" -o "$app/Contents/MacOS/Gridlith"
+  -module-cache-path "$scratch/modules" "$scratch/main.swift" "$here/ReviewControls.swift" "$here/ChromeProfiles.swift" -o "$app/Contents/MacOS/Gridlith"
 codesign --force --sign - "$bin/gridlith-push2-device"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
