@@ -116,7 +116,16 @@ export async function recordThreadDelivery(threadId, requestId, status, root = d
   await insert(`${base}.receipt`, { threadId, requestId, status });
 }
 
-async function openOwner() {
+// A local owner can report notLoaded for a thread that is active on another host.
+export function codexActivityState(status) {
+  if (status?.type === 'idle') return 'idle';
+  if (status?.type !== 'active' || !Array.isArray(status.activeFlags)) return undefined;
+  if (status.activeFlags.some((flag) => flag === 'waitingOnUserInput' || flag === 'waitingOnApproval'))
+    return 'attention';
+  return status.activeFlags.length === 0 ? 'working' : undefined;
+}
+
+export async function openOwner() {
   // This published control socket is the endpoint used by `codex app-server proxy`.
   const { default: WebSocket } = await import('ws');
   const path = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
