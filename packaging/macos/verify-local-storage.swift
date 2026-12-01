@@ -126,8 +126,10 @@ private func verifyReviewControls() throws {
     var commands: [[String]] = [], events: [Int] = []
     var reply: ((String?) -> Void)?
     var foreground: pid_t? = 42
+    var permitted = true, permissionRequests = 0
     let browser = ReviewBrowser(command: { args, fn in commands.append(args); reply = fn },
-                                front: { foreground }, scroll: { _, lines, _ in events.append(lines) })
+                                front: { foreground }, checkPermission: { permitted },
+                                requestPermission: { permissionRequests += 1; return false }, scroll: { _, lines, _ in events.append(lines) })
     browser.focus(review); reply?("1:2")
     browser.move(review, delta: 1); precondition(commands.last?.suffix(2) == ["1","2"])
     reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
@@ -137,6 +139,14 @@ private func verifyReviewControls() throws {
     reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
     precondition(events == [3])
 
+    foreground = 42; permitted = false
+    var permissionNotice = ""
+    browser.report = { permissionNotice = $0 }
+    for _ in 0..<2 {
+        browser.move(review, delta: 1)
+        reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    }
+    precondition(events == [3] && permissionRequests == 1 && permissionNotice.contains("Accessibility"))
     let composer = ReplyComposer()
     var keys: [Bool] = [], drafts: [[String]] = [], messages: [String] = []
     composer.present = { _,_ in }; composer.editorFocused = { _,_ in true }

@@ -28,6 +28,9 @@ final class ReviewBrowser {
     private static let automationQueue = DispatchQueue(label: "dev.gridlith.operator.chrome", qos: .userInitiated)
     private let command: Command
     private let front: () -> pid_t?
+    private let checkPermission: () -> Bool
+    private let requestPermission: () -> Bool
+    private var askedForScrollPermission = false
     private let scroll: (pid_t, Int, CGPoint) -> Void
     private var current: ChromeTab?
     private var revision = 0
@@ -38,11 +41,16 @@ final class ReviewBrowser {
     init(command: @escaping Command = ReviewBrowser.chrome, front: @escaping () -> pid_t? = {
         guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.google.Chrome" else { return nil }
         return app.processIdentifier
-    }, scroll: @escaping (pid_t, Int, CGPoint) -> Void = { pid, lines, location in
+    }, checkPermission: @escaping () -> Bool = CGPreflightPostEventAccess,
+       requestPermission: @escaping () -> Bool = CGRequestPostEventAccess,
+       scroll: @escaping (pid_t, Int, CGPoint) -> Void = { pid, lines, location in
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { return }
         event.location = location
         event.postToPid(pid)
-    }) { self.command = command; self.front = front; self.scroll = scroll }
+    }) {
+        self.command = command; self.front = front; self.scroll = scroll
+        self.checkPermission = checkPermission; self.requestPermission = requestPermission
+    }
 
     static func chrome(_ args: [String], completion: @escaping (String?) -> Void) {
         guard let script = Bundle.main.url(forResource: "ChromeReview", withExtension: "js") else { completion(nil); return }
@@ -96,6 +104,15 @@ final class ReviewBrowser {
                   let x = bounds["x"], let y = bounds["y"], let w = bounds["width"], let h = bounds["height"],
                   w >= 150, h >= 220, let pid = self.front(), lines != 0,
                   ProcessInfo.processInfo.systemUptime - started < 1 else { return }
+            if !self.checkPermission() {
+                let prompt = !self.askedForScrollPermission
+                self.askedForScrollPermission = true
+                if !prompt || !self.requestPermission() {
+                    self.report("Scrolling needs Gridlith in System Settings → Privacy & Security → Accessibility. Return to Chrome and turn the encoder again.")
+                    return
+                }
+            }
+            guard self.front() == pid else { return }
             self.scroll(pid, lines * 3, CGPoint(x: x + w * 0.5, y: y + (h + 100) * 0.5))
         }
     }
