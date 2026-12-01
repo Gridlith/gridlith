@@ -127,10 +127,12 @@ private func verifyReviewControls() throws {
     var commands: [[String]] = [], events: [Int] = []
     var reply: ((String?) -> Void)?
     var foreground: pid_t? = 42
-    var permitted = true, permissionRequests = 0
+    var permitted = true, permissionRequests = 0, overlay = false
     let browser = ReviewBrowser(command: { args, fn in commands.append(args); reply = fn },
                                 front: { foreground }, checkPermission: { permitted },
-                                requestPermission: { permissionRequests += 1; return false }, scroll: { _, lines, _ in events.append(lines) })
+                                requestPermission: { permissionRequests += 1; return false }, scroll: { _, lines, _ in
+                                    guard !overlay else { return false }; events.append(lines); return true
+                                })
     browser.focus(review); reply?("1:2")
     browser.move(review, delta: 1); precondition(commands.last?.suffix(2) == ["1","2"])
     reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
@@ -148,6 +150,10 @@ private func verifyReviewControls() throws {
         reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
     }
     precondition(events == [3] && permissionRequests == 1 && permissionNotice.contains("Accessibility"))
+    permitted = true; overlay = true
+    browser.move(review, delta: 1)
+    reply?(#"{"x":0,"y":0,"width":800,"height":600}"#)
+    precondition(events == [3] && permissionNotice.contains("overlay"))
     let composer = ReplyComposer()
     var keys: [Bool] = [], drafts: [[String]] = [], messages: [String] = []
     composer.present = { _,_ in }; composer.editorFocused = { _,_ in true }
@@ -172,6 +178,7 @@ private func verifyReviewControls() throws {
     record(true)
     RunLoop.current.run(until: Date().addingTimeInterval(0.32))
     record(false); precondition(keys == [true,false,true,false])
+    precondition(messages.contains(where: { $0.contains("Record held") }) && messages.last?.contains("Record released") == true)
     record(false, cancelled: true)
     let count = drafts.count
     composer.field.string = "stale"; composer.textDidChange(notification)

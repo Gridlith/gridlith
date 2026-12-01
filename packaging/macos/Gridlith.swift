@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
+import OSLog
 import Security
 import CryptoKit
 
@@ -228,10 +229,11 @@ struct LocalViewerKey {
 
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let status = NSTextField(wrappingLabelWithString: "Starting…")
+    let controlHealth = NSTextField(labelWithString: "")
     let deviceMessage = NSTextField(wrappingLabelWithString: "")
     lazy var deviceButton = button("Connect Push 2", #selector(toggleDevice))
     lazy var deviceMenuItem = NSMenuItem(title: deviceButton.title, action: #selector(toggleDevice), keyEquivalent: "")
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 590),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 635),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     let origin = NSTextField(string: "http://127.0.0.1:3100")
     let company = NSTextField()
@@ -259,13 +261,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        reviewBrowser.report = { [weak self] in self?.status.stringValue = $0 }
-        replyComposer.report = { [weak self] in self?.status.stringValue = $0 }
-        replyComposer.changed = { [weak self] id, url, key, text in
-            guard let self, let input = self.hostInput, self.host?.isRunning == true,
-                  let data = try? JSONSerialization.data(withJSONObject: ["draft": ["id": id, "url": url, "key": key, "text": text]]) else { return }
-            self.draftWrites.async { try? input.write(contentsOf: data + Data([10])) }
-        }
+        updateControlHealth()
         window.title = "Gridlith"
         window.isReleasedWhenClosed = false
         let body = NSStackView()
@@ -280,6 +276,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         deviceMessage.preferredMaxLayoutWidth = 490
         deviceMessage.widthAnchor.constraint(equalToConstant: 490).isActive = true
         body.addArrangedSubview(deviceMessage)
+        body.addArrangedSubview(NSStackView(views: [controlHealth, button("Accessibility settings…", #selector(accessibilitySettings))]))
         let controls = NSStackView(views: [button("Open matrix", #selector(openMatrix)),
             deviceButton, button("Use demo", #selector(demo))])
         body.addArrangedSubview(controls)
@@ -429,6 +426,30 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         } else { launch() }
     }
 
+    @objc func accessibilitySettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { updateControlHealth() }
+
+    func updateControlHealth() {
+        let posted = CGPreflightPostEventAccess()
+        let trusted = AXIsProcessTrusted()
+        let wispr = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.electron.wispr-flow").isEmpty
+        let message = "Mac input: " + (posted ? "allowed" : "permission needed") + "  ·  Wispr: " + (wispr ? "running" : "closed")
+        if controlHealth.stringValue != message {
+            controlHealth.stringValue = message
+            Logger(subsystem: "dev.gridlith.operator", category: "controls").notice(
+                "postEvents=\(posted, privacy: .public) accessibility=\(trusted, privacy: .public) wisprRunning=\(wispr, privacy: .public)")
+        }
+    }
+
+    func sendToHost(_ object: [String:Any], for proc: Process) {
+        guard host === proc, proc.isRunning, let input = hostInput,
+              let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        draftWrites.async { try? input.write(contentsOf: data + Data([10])) }
+    }
+
     func updateDevice(state: String?, message: String) {
         let action: String
         switch state {
@@ -496,6 +517,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         host = proc
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         hostInput = input.fileHandleForWriting
+        let feedback: (String) -> Void = { [weak self, weak proc] message in
+            guard let self, let proc, self.host === proc, proc.isRunning else { return }
+            self.status.stringValue = message
+            self.sendToHost(["handsfreeStatus": ["message": message]], for: proc)
+        }
+        reviewBrowser.report = feedback
+        replyComposer.report = feedback
+        replyComposer.changed = { [weak self, weak proc] id, url, key, text in
+            guard let self, let proc else { return }
+            self.sendToHost(["draft": ["id":id, "url":url, "key":key, "text":text]], for: proc)
+        }
         DispatchQueue.global(qos: .utility).async {
             var pending = Data()
             while true {

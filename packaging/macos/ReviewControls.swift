@@ -31,7 +31,7 @@ final class ReviewBrowser {
     private let checkPermission: () -> Bool
     private let requestPermission: () -> Bool
     private var askedForScrollPermission = false
-    private let scroll: (pid_t, Int, CGPoint) -> Void
+    private let scroll: (pid_t, Int, CGRect) -> Bool
     private var current: ChromeTab?
     private var revision = 0
     private var pending = 0
@@ -43,10 +43,27 @@ final class ReviewBrowser {
         return app.processIdentifier
     }, checkPermission: @escaping () -> Bool = CGPreflightPostEventAccess,
        requestPermission: @escaping () -> Bool = CGRequestPostEventAccess,
-       scroll: @escaping (pid_t, Int, CGPoint) -> Void = { pid, lines, location in
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { return }
+       scroll: @escaping (pid_t, Int, CGRect) -> Bool = { pid, lines, frame in
+        let location = CGPoint(x: frame.midX, y: frame.minY + (frame.height + 100) * 0.5)
+        // Chrome consumes hardware-style wheel events in the renderer under the pointer.
+        // Never post one through an overlapping app, menu, sheet or floating panel.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]],
+              let hit = list.first(where: { info in
+                  guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                        let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+                  return (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 && rect.contains(location)
+              }),
+              (hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+              (hit[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+              let hitBounds = hit[kCGWindowBounds as String] as? NSDictionary,
+              let hitFrame = CGRect(dictionaryRepresentation: hitBounds),
+              abs(hitFrame.minX - frame.minX) <= 3, abs(hitFrame.minY - frame.minY) <= 3,
+              abs(hitFrame.width - frame.width) <= 3, abs(hitFrame.height - frame.height) <= 3 else { return false }
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { return false }
         event.location = location
-        event.postToPid(pid)
+        event.post(tap: .cghidEventTap)
+        return true
     }) {
         self.command = command; self.front = front; self.scroll = scroll
         self.checkPermission = checkPermission; self.requestPermission = requestPermission
@@ -90,7 +107,11 @@ final class ReviewBrowser {
     }
 
     func move(_ review: GitHubReview, delta: Int) {
-        guard let tab = current, tab.review == review, front() != nil, delta != 0 else { return }
+        guard delta != 0 else { return }
+        guard let tab = current, tab.review == review, front() != nil else {
+            report("Press Focus to bring this review to the front before scrolling.")
+            return
+        }
         pending = min(30, max(-30, pending + min(12, max(-12, delta))))
         guard !checking else { return }
         checking = true
@@ -103,7 +124,10 @@ final class ReviewBrowser {
                   let bounds = try? JSONDecoder().decode([String: Double].self, from: data),
                   let x = bounds["x"], let y = bounds["y"], let w = bounds["width"], let h = bounds["height"],
                   w >= 150, h >= 220, let pid = self.front(), lines != 0,
-                  ProcessInfo.processInfo.systemUptime - started < 1 else { return }
+                  ProcessInfo.processInfo.systemUptime - started < 2 else {
+                self.report("Scroll target changed or Chrome is busy. Press Focus, then turn Master.")
+                return
+            }
             if !self.checkPermission() {
                 let prompt = !self.askedForScrollPermission
                 self.askedForScrollPermission = true
@@ -112,8 +136,11 @@ final class ReviewBrowser {
                     return
                 }
             }
-            guard self.front() == pid else { return }
-            self.scroll(pid, lines * 3, CGPoint(x: x + w * 0.5, y: y + (h + 100) * 0.5))
+            guard self.front() == pid,
+                  self.scroll(pid, lines * 3, CGRect(x: x, y: y, width: w, height: h)) else {
+                self.report("Bring the review window to the front and close any overlay before scrolling.")
+                return
+            }
         }
     }
 }
@@ -145,7 +172,9 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         return nil
     }
     var present: (NSWindow, NSTextView) -> Void = { window, field in
-        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(field)
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless(); window.makeFirstResponder(field)
     }
     var editorFocused: (NSWindow, NSTextView) -> Bool = { window, field in
         NSApp.isActive && window.isKeyWindow && window.firstResponder === field
@@ -222,7 +251,10 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
             guard activeID == id, self.review == review, wireURL == url, activeKey == key, down else { return }
             down = false; startTimer?.invalidate(); startTimer = nil
             if ignoreRelease { ignoreRelease = false; return }
-            if held { sendModifier(false); held = false; lastTap = nil }
+            if held {
+                sendModifier(false); held = false; lastTap = nil
+                report("Record released. Waiting for Wispr to insert the reply draft.")
+            }
             else { lastTap = ProcessInfo.processInfo.systemUptime }
             return
         }
@@ -235,17 +267,22 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
         window.title = "Reply draft · " + review.url.path
         present(window, field)
         if let error = canDictate() { report(error); return }
+        report("Reply draft open. Hold Record to dictate or double-tap to lock.")
         down = true
         if locked {
-            sendModifier(false); locked = false; ignoreRelease = true; lastTap = nil; return
+            sendModifier(false); locked = false; ignoreRelease = true; lastTap = nil
+            report("Recording stopped. Waiting for Wispr to insert the reply draft."); return
         }
         if let first = lastTap, ProcessInfo.processInfo.systemUptime - first <= 0.4, focused {
-            sendModifier(true); locked = true; ignoreRelease = true; lastTap = nil; return
+            sendModifier(true); locked = true; ignoreRelease = true; lastTap = nil
+            report("Record locked. Tap Record once to stop."); return
         }
         lastTap = nil
         startTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: false) { [weak self] _ in
-            guard let self, self.down, self.focused else { return }
+            guard let self, self.down else { return }
+            guard self.focused else { self.report("Click the reply draft, then hold Record again."); return }
             self.sendModifier(true); self.held = true
+            self.report("Record held. Speak, then release to preview the draft.")
         }
     }
 }
