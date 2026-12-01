@@ -80,7 +80,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     NSString *frameKey = stringField(frame[@"frameKey"]);
     if (!frameKey.length) return nil;
     if (status==0xb0 && key==RecordCC && (value==0 || value==127) && buttonColor(frame,key))
-        return @{@"type":@"record", @"pressed":@(value!=0), @"frameKey":frameKey};
+        return @{@"type":@"record", @"pressed":value ? @YES : @NO, @"frameKey":frameKey};
     if (!value) return nil;
     NSMutableDictionary *out = [@{@"frameKey":frameKey} mutableCopy];
     if (status == 0x90 && key >= 36 && key <= 99) {

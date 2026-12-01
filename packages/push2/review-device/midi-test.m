@@ -205,6 +205,7 @@ int main(void) {
             NSDictionary *action=[NSJSONSerialization JSONObjectWithData:
                 [NSData dataWithBytes:line length:strlen(line)] options:0 error:NULL];
             assert([action[@"type"] isEqual:@"record"] && [action[@"frameKey"] isEqual:@"gesture"]);
+            assert(CFGetTypeID((__bridge CFTypeRef)action[@"pressed"]) == CFBooleanGetTypeID());
             assert([action[@"pressed"] boolValue]==(edge%2==0));
             assert([action[@"cancelled"] boolValue]==(edge==3));
         }
