@@ -90,6 +90,9 @@ static void checkCompletedCell(void) {
         assert(updateLEDs(frame,captureLED) && !messages.count);
     }
     assert(lit==3 && !animationRunning && !pulseTimer);
+    frame[@"draft"]=@{@"id":@"task", @"url":@"https://github.com/example/project/pull/1", @"text":@""};
+    assert(validFrame(frame));
+    [frame removeObjectForKey:@"draft"];
     cell[@"completionPhase"]=@6; assert(!validFrame(frame));
     frame[@"cells"]=@[]; assert(updateLEDs(frame,captureLED) && !messages.count);
     assert(buttonColor(frame,42)==126 && buttonColor(frame,40)==123 && !buttonColor(frame,43));

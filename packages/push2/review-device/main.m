@@ -394,7 +394,7 @@ static bool validFrame(id frame) {
     id draft=frame[@"draft"];
     if (draft && draft!=NSNull.null &&
         (![draft isKindOfClass:NSDictionary.class] || !stringField(draft[@"id"]).length ||
-         !stringField(draft[@"url"]).length || !stringField(draft[@"text"]).length)) return false;
+         !stringField(draft[@"url"]).length || ![draft[@"text"] isKindOfClass:NSString.class])) return false;
     id rows=frame[@"rows"];
     if (rows && (![rows isKindOfClass:NSArray.class] || [rows count]>8)) return false;
     for (id row in rows)
