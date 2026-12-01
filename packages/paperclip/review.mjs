@@ -51,10 +51,19 @@ const openIssueStatuses = new Set(['backlog', 'todo', 'in_progress', 'in_review'
 function importedPullRequest(description) {
   if (typeof description !== 'string' || description.length > 2048) return null;
   const lines = description.split(/\r?\n/);
+  if (lines.at(-1) === 'gridlith-track-until-closed') lines.pop();
   if (lines.length !== 3 || lines[1] !== '' || !/^gridlith-review-[0-9a-f]{64}$/.test(lines[2])) return null;
   const url = lines[0];
   if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(url)) return null;
   return new URL(url).href === url ? url : null;
+}
+
+function tracksOpenPR(task) {
+  return (
+    typeof task.description === 'string' &&
+    task.description.endsWith('\ngridlith-track-until-closed') &&
+    !!importedPullRequest(task.description)
+  );
 }
 
 function questionPriority(task) {
@@ -291,14 +300,13 @@ export function createReviewSource(config) {
     const ids = new Set();
     const query = new URLSearchParams({
       projectId: project,
-      view: 'index',
       sortField: 'id',
       sortDir: 'asc',
-      limit: '50',
+      limit: '10',
     });
     for (;;) {
       const { data, headers } = await request(`/api/companies/${company}/issues?${query}`, null, true);
-      requireValue(Array.isArray(data) && data.length <= 50, 'Invalid Paperclip project page.');
+      requireValue(Array.isArray(data) && data.length <= 10, 'Invalid Paperclip project page.');
       for (const row of data) {
         const id = pathId(row?.id);
         requireValue(
@@ -350,8 +358,10 @@ export function createReviewSource(config) {
     );
     const projectInfo = { id: project, name: descriptor.name };
     const summaries = await listProjectIssues(request);
-    const completedIds = summaries.filter((row) => row.status === 'done').map((row) => row.id);
-    const open = summaries.filter((row) => openIssueStatuses.has(row.status));
+    const completedIds = summaries
+      .filter((row) => row.status === 'done' && !tracksOpenPR(row))
+      .map((row) => row.id);
+    const open = summaries.filter((row) => openIssueStatuses.has(row.status) || tracksOpenPR(row));
     const items = [];
     // Failure to authorize delivery must never hide the operator’s read-only queue.
     const writer = config.writer && open.length ? await authorized(false, true).catch(() => null) : null;
@@ -366,8 +376,9 @@ export function createReviewSource(config) {
       const group = await Promise.all(
         open.slice(i, i + 4).map(async (row) => {
           const task = await readTask(request, row.id);
-          if (task.status === 'done') return { completed: task.id };
-          if (!openIssueStatuses.has(task.status)) return {};
+          const tracking = tracksOpenPR(task);
+          if (!tracking && task.status === 'done') return { completed: task.id };
+          if (!tracking && !openIssueStatuses.has(task.status)) return {};
           if (
             task.parentId &&
             /^Operator instruction for [a-z0-9-]+\/[a-z0-9_.-]+\/pull\/[1-9]\d*$/i.test(task.title)
@@ -408,7 +419,7 @@ export function createReviewSource(config) {
               taskId: task.id,
               taskRevision,
               needsAttention: !!question || task.assigneeUserId === user,
-              status: task.status,
+              status: tracking && !openIssueStatuses.has(task.status) ? 'in_review' : task.status,
               projectId: project,
               projectName: descriptor.name,
             },

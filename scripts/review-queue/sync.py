@@ -20,6 +20,9 @@ import urllib.parse
 import urllib.request
 
 
+TRACKING = "gridlith-track-until-closed"
+
+
 class SyncError(Exception):
     pass
 
@@ -192,6 +195,9 @@ def sync(db, board, read=github):
                 change["title"] = title
             if key["url"] != pr["url"]:
                 change["description"] = item["description"].replace(key["url"], pr["url"], 1)
+            description = change.get("description", item["description"])
+            if description == f'{pr["url"]}\n\n{marker}':
+                change["description"] = description + "\n" + TRACKING
             if not key["active"] or item.get("status") in {"done", "cancelled"}:
                 change.update(status="in_review", assigneeUserId=c["userId"])
             if change:
@@ -205,7 +211,7 @@ def sync(db, board, read=github):
                        (node, pr["repo"], pr["number"], pr["url"], pr["title"]))
             db.commit()
             item = board.call("companies/" + c["companyId"] + "/issues", "POST", {
-                "title": title, "description": f'{pr["url"]}\n\n{marker}', "status": "in_review",
+                "title": title, "description": f'{pr["url"]}\n\n{marker}\n{TRACKING}', "status": "in_review",
                 "projectId": c["projectId"], "assigneeUserId": c["userId"], "idempotencyKey": marker})
             verify_issue(item, c, marker)
             require(item.get("assigneeUserId") == c["userId"], "Paperclip operator assignment was not verified.")
@@ -216,8 +222,12 @@ def sync(db, board, read=github):
     for node, key in existing.items():
         if node in rows or not key["active"]:
             continue
-        if node in observed and observed[node].get("status") not in {"done", "cancelled"}:
-            updated = board.call("issues/" + key["issue"], "PATCH", {"status": "done"})
+        if node in observed:
+            item = observed[node]
+            change = {"status": "done"}
+            if item["description"].endswith("\n" + TRACKING):
+                change["description"] = item["description"].removesuffix("\n" + TRACKING)
+            updated = board.call("issues/" + key["issue"], "PATCH", change)
             verify_issue(updated, c, mark(scope, node), key["issue"])
         db.execute("update mapping set active=0, issue=? where node=?", (key["issue"], node))
         db.commit()

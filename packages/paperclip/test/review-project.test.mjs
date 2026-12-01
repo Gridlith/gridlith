@@ -70,6 +70,7 @@ function fixture() {
         return Response.json({ id: 'project', companyId: 'company', name: 'Review backlog' });
       if (pathname === '/api/companies/company/issues') {
         assert.equal(searchParams.get('projectId'), 'project');
+        assert.equal(searchParams.has('view'), false);
         assert.equal(searchParams.get('sortField'), 'id');
         const cursor = searchParams.get('afterId');
         const start = cursor ? rows.findIndex((row) => row.id === cursor) + 1 : 0;
@@ -232,4 +233,19 @@ test('only a canonical PR in the importer envelope supplies a primary destinatio
     assert.equal(ordinary.primaryUrl, undefined);
     assert.equal(ordinary.sourceUrl, card.sourceUrl);
   }
+});
+
+test('an imported PR remains visible until the importer confirms closure', async () => {
+  const { state, source } = fixture();
+  const row = state.rows.find((row) => row.status === 'done');
+  const url = 'https://github.com/example/widgets/pull/8';
+  const description = `${url}\n\ngridlith-review-${'a'.repeat(64)}`;
+  row.description = `${description}\ngridlith-track-until-closed`;
+  const tracked = await source.listSnapshot();
+  assert.equal(tracked.items.find((item) => item.id === row.id).primaryUrl, url);
+  assert.ok(!tracked.completedIds.includes(row.id));
+  row.description = description;
+  const closed = await source.listSnapshot();
+  assert.ok(closed.completedIds.includes(row.id));
+  assert.ok(!closed.items.some((item) => item.id === row.id));
 });
