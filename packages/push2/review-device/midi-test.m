@@ -176,7 +176,8 @@ static void checkCustomization(void) {
     frame[@"selectedId"]=@"task"; assert(padLight(frame,92)==SelectedCyan);
     NSInteger maxScroll=0;
     for (int project=0;project<2;project++) {
-        gesture(input,frame,0xb0,ShiftCC,127);
+        // A physical Shift press can arrive while a repaint has temporarily blanked the frame.
+        gesture(input,nil,0xb0,ShiftCC,127);
         gesture(input,frame,project ? 0xb0 : 0x90,project ? 43 : 92,127);
         gesture(input,frame,0xb0,ShiftCC,0);
         NSDictionary *picked=[input presentation:frame];
