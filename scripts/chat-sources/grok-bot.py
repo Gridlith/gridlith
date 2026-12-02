@@ -60,6 +60,8 @@ def collect(root, now):
             "state": "attention" if row.get("awaitingUserResponse") is True else "stale",
             "nativeProject": {"id": "grok-bot:" + sid, "name": title},
         }
+        if row.get("awaitingUserResponse") is True:
+            result[sid]["open"] = True
     if read_value(root, ACCOUNT_SLOT, 1, 4096) != account:
         raise ValueError("The active Grok Bot account changed during import")
     return list(result.values())
