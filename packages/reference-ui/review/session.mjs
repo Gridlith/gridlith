@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryActivityRevision, inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
+import { reconcileRestartChats, restoreRows } from './restart-chats.mjs';
 
 export function createSession(
   source,
@@ -14,17 +15,28 @@ export function createSession(
     changed = () => {},
     viewed = new Set(),
     preferences = openBoardPreferences(),
+    restartStore,
     onViewed = () => {},
     onAttentionCleared = () => {},
   },
 ) {
+  const initial = restartStore?.read();
+  let restartItems = initial?.items || [];
+  const restored = restoreRows(restartItems);
   let draftTarget, heldFrame, draft;
-  let slots = [],
-    projects = [],
+  let slots = restored,
+    projects = [
+      ...new Map(
+        restored.map((item) => [
+          item.projectId,
+          { id: item.projectId, name: item.projectName, inventoryGroup: true },
+        ]),
+      ).values(),
+    ],
     focusedProjectId = null,
     pulseTimer,
     freshnessTimer,
-    records = [],
+    records = restored,
     selectedId = null,
     pending = null,
     receipt = null;
@@ -33,7 +45,7 @@ export function createSession(
     scroll = 0,
     optionPage = 0,
     attentionOnly = false;
-  let activeChatsOnly = true,
+  let activeChatsOnly = initial?.activeChatsOnly ?? true,
     chatViewRevision = 0,
     retainedIdleId = null,
     activeChatCount = 0,
@@ -67,6 +79,7 @@ export function createSession(
       ? item.sourceUrl
       : undefined;
   const focusTarget = (item) => {
+    if (item?.cachedOnly) return undefined;
     if (item?.sourceKind === 'chat-inventory') return macControl ? inventoryChatUrl(item) : undefined;
     return directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl;
   };
@@ -505,7 +518,8 @@ export function createSession(
         const snapshot = source.listSnapshot
           ? await source.listSnapshot({ force })
           : { items: await source.list() };
-        const latest = snapshot.items;
+        const recovery = restartStore ? reconcileRestartChats(snapshot, restartItems) : null;
+        const latest = recovery?.items || snapshot.items;
         const followed = layout().cells.some((c) => c.id === selectedId);
         let recoveryMessage;
         if (unresolved) {
@@ -615,6 +629,10 @@ export function createSession(
         resumeId = null;
         animate();
         loaded = true;
+        if (recovery && JSON.stringify(restartItems) !== JSON.stringify(recovery.stored)) {
+          restartStore.setItems(recovery.stored);
+          restartItems = recovery.stored;
+        }
         lastRefreshAt = new Date().toISOString();
         freshUntil = Date.now() + 30000;
         clearTimeout(freshnessTimer);
@@ -649,7 +667,23 @@ export function createSession(
       return;
     }
     if (submitting || !event || event.frameKey !== frame().frameKey) return;
-    if (Date.now() >= freshUntil) {
+    const localViewAction = [
+      'toggleChatView',
+      'setColor',
+      'dismiss',
+      'restore',
+      'undo',
+      'bank',
+      'page',
+      'project',
+      'pad',
+      'scroll',
+      'attention',
+    ].includes(event.type);
+    if (
+      Date.now() >= freshUntil &&
+      !(restartStore && localViewAction && slots.every((item) => item.cachedOnly))
+    ) {
       await refresh();
       return;
     }
@@ -714,6 +748,7 @@ export function createSession(
         break;
       }
       case 'toggleChatView':
+        restartStore?.setView(!activeChatsOnly);
         activeChatsOnly = !activeChatsOnly;
         chatViewRevision++;
         retainedIdleId = null;

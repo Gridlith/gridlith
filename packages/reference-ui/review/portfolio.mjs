@@ -238,6 +238,11 @@ export function createPortfolio(
     if (!lastOpen) return snapshot;
     const current = latestOpen;
     const native = lastOpen.snapshot;
+    if (current)
+      snapshot.completeChatSources.codex = {
+        ...snapshot.completeChatSources.codex,
+        'codex-loaded': lastOpen.observedAt,
+      };
     for (const item of snapshot.items) {
       if (current && item.inventorySource === 'codex' && !current.has(item.chatId)) item.nativeNotOpen = true;
     }
@@ -246,9 +251,11 @@ export function createPortfolio(
     for (const list of ['items', 'pinnedItems']) {
       for (const item of native[list]) {
         const original = indexed.get(item.id);
+        const nativeEvidence = { observedAt: lastOpen.observedAt, open: true };
         if (original) {
           original.open = true;
           original.nativeOpen = true;
+          original.chatEvidence['codex-loaded'] = nativeEvidence;
           if (
             current &&
             item.status !== 'stale' &&
@@ -259,6 +266,7 @@ export function createPortfolio(
         } else {
           snapshot[list].push({
             ...(current ? item : withActivity(item, 'stale')),
+            chatEvidence: { 'codex-loaded': nativeEvidence },
             open: true,
             nativeOpen: true,
           });
@@ -337,6 +345,7 @@ export function createPortfolio(
       completedIds.push(...(snapshot.completedIds || []));
     }
     let chatgptActivityUnavailable = true;
+    const completeChatSources = {};
     const sourceObservations = {
       ...inventorySnapshot(null, [], []).sourceObservations,
       ...externalInventorySnapshot(null, []).sourceObservations,
@@ -346,6 +355,7 @@ export function createPortfolio(
       const raw = await store.loadInventory?.(settings.threads, force);
       const chats = await withOpenCatalog(raw, settings.threads, projects, force);
       Object.assign(sourceObservations, chats.sourceObservations);
+      Object.assign(completeChatSources, chats.completeChatSources);
       for (const project of chats.projects) projects.push(project);
       const pinnedPositions = new Map(items.map((item, index) => [item.id, index]));
       const observations = await applyCodexActivity(chats.items.concat(chats.pinnedItems), observeCodex);
@@ -377,6 +387,7 @@ export function createPortfolio(
     try {
       const external = externalInventorySnapshot(await store.loadExternalInventory?.(), projects);
       Object.assign(sourceObservations, external.sourceObservations);
+      Object.assign(completeChatSources, external.completeChatSources);
       projects.push(...external.projects);
       items.push(...external.items);
     } catch {
@@ -384,7 +395,14 @@ export function createPortfolio(
     }
     routes = next;
     documents = links;
-    return { items, completedIds, projects, chatgptActivityUnavailable, sourceObservations };
+    return {
+      items,
+      completedIds,
+      projects,
+      chatgptActivityUnavailable,
+      sourceObservations,
+      completeChatSources,
+    };
   }
   function route(id) {
     const src = routes.get(id);
