@@ -81,3 +81,46 @@ test('import preserves bindings, validates before replacement and rejects older 
   await assert.rejects(publish({ ...snapshot, observedAt: new Date(0).toISOString() }, root));
   assert.deepEqual(await readFile(path), before);
 });
+
+test('desktop polling retries after fifteen seconds and wake bypasses the interval', async () => {
+  let clock = Date.parse('2026-02-01T00:00:00Z'),
+    calls = 0,
+    connected = true;
+  const catalog = desktopCatalog(
+    async () => {
+      calls++;
+      if (!connected) throw Error('unavailable');
+      return {
+        rpc: async (_method, { tool, arguments: args }) => ({ structuredContent: await listing(tool, args) }),
+        close() {},
+      };
+    },
+    () => clock,
+  );
+  const saved = {
+    version: 1,
+    scope,
+    syncThreadId: id,
+    observedAt: new Date(clock - 1000).toISOString(),
+    bindings: [],
+    chats: [],
+  };
+  const registrations = [{ threadId: id }];
+  catalog(saved, registrations);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(catalog(saved, registrations).chats.length, 1);
+  clock += 14999;
+  catalog(saved, registrations);
+  assert.equal(calls, 1);
+  clock++;
+  connected = false;
+  catalog(saved, registrations);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 2);
+  assert.equal(catalog(saved, registrations).activityDisconnected, true);
+  connected = true;
+  catalog(saved, registrations, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 3);
+  assert.equal(catalog(saved, registrations).activityDisconnected, false);
+});

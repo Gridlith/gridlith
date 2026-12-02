@@ -52,6 +52,7 @@ export async function collectDesktopChats(call, now = Date.now) {
           id: chat.id,
           title: label(chat.title, 'Untitled chat', 500),
           state: states.get(chat.status) || 'stale',
+          ...(typeof chat.open === 'boolean' && { open: chat.open }),
           updatedAt: new Date(chat.updatedAt * 1000).toISOString(),
           ...(chat.projectId && {
             nativeProject: { id: chat.projectId, name: label(project, 'Unnamed project', 120) },
@@ -73,23 +74,26 @@ export async function collectDesktopChats(call, now = Date.now) {
 export function desktopCatalog(connect, now = Date.now) {
   let owner,
     available,
+    disconnected = false,
     nextAttempt = 0,
     inFlight;
-  return (inventory, registrations) => {
+  return (inventory, registrations, force = false) => {
     const id = inventory?.syncThreadId;
     if (!uuid.test(id) || !registrations.some((r) => r.threadId === id)) {
       owner = undefined;
       available = undefined;
+      disconnected = false;
       nextAttempt = 0;
       return inventory;
     }
     if (owner !== id) {
       owner = id;
       available = undefined;
+      disconnected = false;
       nextAttempt = 0;
     }
-    if (!inFlight && now() >= nextAttempt) {
-      nextAttempt = now() + 300000;
+    if (!inFlight && (force || now() >= nextAttempt)) {
+      nextAttempt = now() + 15000;
       inFlight = (async () => {
         const connection = await connect();
         try {
@@ -104,18 +108,23 @@ export function desktopCatalog(connect, now = Date.now) {
             return reply.structuredContent ?? JSON.parse(reply.content[0].text);
           }, now);
           inventorySnapshot({ ...inventory, ...result }, [], [], now());
-          if (owner === id) available = result;
+          if (owner === id) {
+            available = result;
+            disconnected = false;
+          }
         } finally {
           connection.close();
         }
       })()
-        .catch(() => {})
+        .catch(() => {
+          if (owner === id) disconnected = true;
+        })
         .finally(() => {
           inFlight = undefined;
         });
     }
     return available && Date.parse(available.observedAt) > Date.parse(inventory.observedAt)
-      ? { ...inventory, ...available }
+      ? { ...inventory, ...available, activityDisconnected: disconnected }
       : inventory;
   };
 }

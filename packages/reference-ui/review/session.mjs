@@ -35,6 +35,8 @@ export function createSession(
     chatViewRevision = 0,
     retainedIdleId = null,
     activeChatCount = 0,
+    lastRefreshAt = null,
+    sourceObservations = {},
     chatgptActivityUnavailable = true;
   let loaded = false;
   const choosePad = 'Choose a pad to inspect its task.';
@@ -273,6 +275,8 @@ export function createSession(
     !activeChatsOnly ||
     item.sourceKind !== 'chat-inventory' ||
     isActiveChat(item) ||
+    item.open === true ||
+    item.lastKnownActive === true ||
     item.id === retainedIdleId;
   function groups(focus = focusedProjectId) {
     const rows = new Map();
@@ -353,6 +357,10 @@ export function createSession(
         revision: item.revision,
         options: item.options,
         project: item.projectName || item.projectId || 'Questions',
+        status: item.status || 'review',
+        attention: needsAttention(item) ? 'human' : 'none',
+        priority: item.blocking === true || item.priority === 'high' ? 'high' : 'regular',
+        unread: needsAttention(item) && !viewed.has(viewKey(item)),
         canFocus: !!focusTarget(item),
         canCloseTab: canCloseTab(item),
         canRecord: !!macControl && !!draftTargetUrl(item),
@@ -405,6 +413,8 @@ export function createSession(
       attentionOnly,
       activeChatsOnly,
       activeChatCount,
+      lastRefreshAt,
+      sourceObservations,
       chatgptActivityUnavailable,
       submitting,
       frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
@@ -413,9 +423,28 @@ export function createSession(
   function unavailable() {
     clearTimeout(pulseTimer);
     clearTimeout(freshnessTimer);
-    slots = [];
-    projects = [];
-    records = [];
+    slots = slots
+      .filter(
+        (item) =>
+          item.sourceKind === 'chat-inventory' && (isActiveChat(item) || item.open || item.lastKnownActive),
+      )
+      .map((item) => ({
+        ...item,
+        status: 'stale',
+        needsAttention: false,
+        lastKnownActive: true,
+        options: [],
+        text: 'Source unavailable. Last observed open.',
+      }));
+    const retained = new Set(slots.map(projectOf));
+    projects = projects.filter((project) => retained.has(project.id));
+    records = slots;
+    sourceObservations = Object.fromEntries(
+      Object.entries(sourceObservations).map(([name, observation]) => [
+        name,
+        { ...observation, status: 'unavailable' },
+      ]),
+    );
     loaded = false;
     activeChatCount = 0;
     chatgptActivityUnavailable = true;
@@ -426,11 +455,13 @@ export function createSession(
       ? 'Checking the previous submission. No answer will be resent.'
       : 'Source unavailable. Check the viewer and connection.';
   }
-  async function refresh() {
+  async function refresh({ force = false } = {}) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
       try {
-        const snapshot = source.listSnapshot ? await source.listSnapshot() : { items: await source.list() };
+        const snapshot = source.listSnapshot
+          ? await source.listSnapshot({ force })
+          : { items: await source.list() };
         const latest = snapshot.items;
         const followed = layout().cells.some((c) => c.id === selectedId);
         let recoveryMessage;
@@ -475,10 +506,22 @@ export function createSession(
             if (viewed.delete(key)) onAttentionCleared(key);
           }
         }
-        slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
+        const previous = new Map(slots.map((item) => [item.id, item]));
+        const visible = active.map((item) => {
+          if (item.sourceKind !== 'chat-inventory' || item.status !== 'stale' || item.knownClosed)
+            return item;
+          const prior = previous.get(item.id);
+          return prior &&
+            !(prior.nativeOpen && item.nativeNotOpen) &&
+            (isActiveChat(prior) || prior.lastKnownActive || prior.open)
+            ? { ...item, lastKnownActive: true }
+            : item;
+        });
+        slots = orderInventorySlots(reconcileQueue(slots, visible, done, Date.now()));
         records = slots.filter((item) => !item.completing);
         activeChatCount = records.reduce((count, item) => count + Number(isActiveChat(item)), 0);
         chatgptActivityUnavailable = snapshot.chatgptActivityUnavailable !== false;
+        sourceObservations = snapshot.sourceObservations || {};
         const current = selected();
         if (
           activeChatsOnly &&
@@ -526,6 +569,7 @@ export function createSession(
         if (followed) followSelection();
         animate();
         loaded = true;
+        lastRefreshAt = new Date().toISOString();
         freshUntil = Date.now() + 30000;
         clearTimeout(freshnessTimer);
         freshnessTimer = setTimeout(() => {

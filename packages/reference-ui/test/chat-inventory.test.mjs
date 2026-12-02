@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   applyCodexActivity,
+  externalInventorySnapshot,
   inventoryChatUrl,
   inventorySnapshot,
   loadChatInventory,
@@ -660,4 +661,85 @@ test('a live imported chat re-arms after a confirmed idle observation on the sam
   state = 'attention';
   await session.refresh();
   assert.equal(session.frame().cells[0].unread, true);
+});
+
+test('only a registered owner seeds loaded idle conversations and stale open work survives until a complete observation', async () => {
+  const owner = uuid(0),
+    id = uuid(51);
+  let clock = now,
+    calls = 0,
+    registered = false,
+    observed = [chat(51, { open: true, nativeProject: { id: 'native', name: 'Native' } })];
+  const raw = {
+    ...inventory([chat(1), chat(2, { state: 'working', source: 'chatgpt' })]),
+    syncThreadId: owner,
+  };
+  const source = createPortfolio(scope, {
+    store: {
+      load: async () => ({
+        projects: [],
+        threads: registered ? [{ threadId: owner, title: 'Enrolled' }] : [],
+      }),
+      loadInventory: async () => raw,
+    },
+    createProject: () => ({
+      listSnapshot: async () => ({ projects: [{ id: 'board', name: 'Board' }], items: [] }),
+    }),
+    createThread: () => ({
+      listSnapshot: async () => ({
+        projects: [{ id: `codex-project:${owner}`, name: 'Enrolled' }],
+        items: [],
+      }),
+    }),
+    readOpenCodex: async () => {
+      calls++;
+      return observed && { observedAt: new Date(clock).toISOString(), chats: observed };
+    },
+    now: () => clock,
+  });
+  const session = createSession(source, {});
+  const loaded = () => session.frame().cells.find((c) => c.id === `codex:${id}`);
+  await session.refresh();
+  assert.equal(calls, 0);
+  assert.equal(loaded(), undefined);
+  registered = true;
+  await session.refresh();
+  assert.equal(calls, 1);
+  assert.equal(loaded().status, 'idle');
+  assert.equal(session.frame().sourceObservations.codex.status, 'available');
+  await session.refresh();
+  assert.equal(calls, 1);
+  clock += 15000;
+  observed = null;
+  await session.refresh();
+  assert.equal(loaded().status, 'stale');
+  assert.equal(session.frame().sourceObservations.codex.status, 'stale');
+  assert.ok(session.frame().lastRefreshAt);
+  observed = [];
+  await session.refresh({ force: true });
+  assert.equal(loaded(), undefined);
+  assert.equal(calls, 3);
+  assert.ok(session.frame().cells.some((c) => c.id === `chatgpt:${uuid(2)}`));
+});
+
+test('old confirmed work is visible without live animation and per-source freshness survives republishing', async () => {
+  const raw = inventory([
+    chat(7, { source: 'claude-code', state: 'working' }),
+    chat(8, { source: 'grok-bot', state: 'idle' }),
+    chat(9, { source: 'claude-desktop', state: 'idle', open: true }),
+  ]);
+  raw.sourceObservedAt = { 'claude-code': new Date(now - 3600000).toISOString() };
+  const snapshot = externalInventorySnapshot(raw, [], now);
+  const session = createSession({ listSnapshot: async () => snapshot }, {});
+  await session.refresh();
+  assert.equal(session.frame().activeChatCount, 0);
+  assert.deepEqual(
+    session
+      .frame()
+      .cells.map((c) => c.status)
+      .sort(),
+    ['idle', 'stale'],
+  );
+  assert.equal(session.frame().sourceObservations['claude-code'].status, 'stale');
+  assert.equal(session.frame().sourceObservations['grok-bot'].status, 'available');
 });

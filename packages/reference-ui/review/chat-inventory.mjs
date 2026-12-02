@@ -104,12 +104,13 @@ export function inventoryActivityRevision(item, state) {
     .digest('hex');
 }
 
-function withActivity(item, state) {
+export function withActivity(item, state) {
   const source = names[item.inventorySource];
   return {
     ...item,
     text: `${source} · ${state}. Last updated ${item.updatedAt}.`,
     revision: inventoryActivityRevision(item, state),
+    activityState: state,
     status: statuses[state],
     needsAttention: state === 'attention',
   };
@@ -159,9 +160,23 @@ export function externalInventorySnapshot(inventory, pinned, now = Date.now()) {
 }
 
 function projectInventory(inventory, pinned, registeredThreads, now, external) {
-  if (!inventory) return { items: [], projects: [], pinnedItems: [], chatgptActivityUnavailable: true };
-  const observed = timestamp(inventory.observedAt);
-  const fresh = observed <= now + 60000 && now - observed <= freshness;
+  const providers = external ? externalSources : desktopSources;
+  const sourceObservations = Object.fromEntries(
+    providers.map((source) => [source, { observedAt: null, status: 'unavailable' }]),
+  );
+  if (!inventory)
+    return { items: [], projects: [], pinnedItems: [], chatgptActivityUnavailable: true, sourceObservations };
+  timestamp(inventory.observedAt);
+  const freshBySource = new Map();
+  for (const source of providers) {
+    const observedAt = inventory.sourceObservedAt?.[source] ?? inventory.observedAt;
+    const providerTime = timestamp(observedAt);
+    freshBySource.set(
+      source,
+      !inventory.activityDisconnected && providerTime <= now + 60000 && now - providerTime <= freshness,
+    );
+    sourceObservations[source].observedAt = observedAt;
+  }
   requireValue(Array.isArray(inventory.chats) && Array.isArray(inventory.bindings));
   const bindings = new Map();
   for (const entry of inventory.bindings) {
@@ -182,6 +197,7 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
     requireValue(!seen.has(id));
     seen.add(id);
     requireValue(label(chat.title, 1024) && Object.hasOwn(statuses, chat.state));
+    const fresh = freshBySource.get(chat.source);
     const base = {
       id,
       chatId: chat.id,
@@ -190,6 +206,9 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
       title: chat.title,
       updatedAt: chat.updatedAt,
       updatedMs: timestamp(chat.updatedAt),
+      // Open and activity are independent. An aged snapshot can prove past work, never current activity.
+      open: chat.open === true || (!fresh && ['working', 'attention'].includes(chat.state)),
+      knownClosed: fresh && chat.open === false,
       priority: chat.priority === 'high' ? 'high' : 'regular',
       options: [],
     };
@@ -224,12 +243,17 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
     items.push({ ...item, projectId, projectName, sourceUrl: inventoryChatUrl(item) });
   }
   for (const item of items) item.projectName = projects.get(item.projectId)?.name || item.projectName;
-  const gptChats = items.filter((item) => item.inventorySource === 'chatgpt');
+  for (const source of providers) {
+    const providerChats = inventory.chats.filter((chat) => chat.source === source);
+    const hasSignal =
+      !providerChats.length || providerChats.some((chat) => chat.state !== 'stale' || chat.open === true);
+    sourceObservations[source].status = freshBySource.get(source) && hasSignal ? 'available' : 'stale';
+  }
   return {
     projects: [...projects.values()],
     items,
     pinnedItems,
-    chatgptActivityUnavailable:
-      !fresh || (gptChats.length > 0 && gptChats.every((item) => item.status === 'stale')),
+    sourceObservations,
+    chatgptActivityUnavailable: sourceObservations.chatgpt?.status !== 'available',
   };
 }
