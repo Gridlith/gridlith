@@ -14,3 +14,14 @@ NSDictionary *selectedItem(NSDictionary *frame);
 NSString *stringField(id value);
 
 enum { ChatViewCC = 104, ReviewScrollCC = 78, MasterScrollCC = 79, RecordCC = 86 };
+
+enum { ShiftCC=49, DismissedCC=105, UndoCC=106, DismissCC=109, RestorePageSize=4 };
+BOOL customControlsAvailable(NSDictionary *frame);
+BOOL colorToken(id value);
+@interface GridGestures : NSObject
+@property (nonatomic,copy) NSDictionary *overlay;
+- (void)reset;
+- (NSDictionary *)presentation:(NSDictionary *)base;
+- (BOOL)consume:(NSDictionary *)frame status:(uint8_t)status key:(uint8_t)key value:(uint8_t)value
+         action:(NSDictionary **)action;
+@end

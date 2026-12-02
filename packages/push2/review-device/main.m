@@ -21,7 +21,9 @@ static NSObject *guard;
 static MidiInput parser;
 static MidiOwnership mode;
 static bool heldCC[128];
-static NSDictionary *shown, *wanted;
+static NSDictionary *shown, *wanted, *hostFrame;
+static GridGestures *gestures;
+static uint64_t buttonPressAt[128];
 static NSString *recordFrameKey;
 static uint64_t recordAt;
 static NSInteger shownMaximum, wantedMaximum;
@@ -33,7 +35,7 @@ static io_connect_t powerRoot;
 static volatile sig_atomic_t stopping;
 static double lastWrite, lastTry;
 static uint16_t padLEDs[64];
-static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,RecordCC,102,103,ChatViewCC,108,109};
+static const uint8_t buttons[]={20,21,22,23,24,25,26,27,36,37,38,39,40,41,42,43,44,45,46,47,62,63,ShiftCC,RecordCC,102,103,ChatViewCC,DismissedCC,UndoCC,108,109};
 static uint16_t buttonLEDs[sizeof buttons];
 static bool animationRunning;
 static double nextClock;
@@ -114,7 +116,7 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                     MidiEvent event = midi_input_byte(&parser,byte,&code);
                     if (event == MIDI_MODE) {
                         mode = midi_observe_mode(mode,code);
-                        if (mode != MIDI_OWN_USER) { endRecord(true); shown=nil; }
+                        if (mode != MIDI_OWN_USER) { endRecord(true); [gestures reset]; shown=nil; }
                     }
                     if (!complete || mode!=MIDI_OWN_USER) continue;
                     bool fresh=shown && (!packet->timeStamp || packet->timeStamp>=shownAt);
@@ -132,9 +134,19 @@ static void incoming(const MIDIPacketList *list, void *unused, void *origin) {
                         continue;
                     }
                     if (status==0xb0 && key!=ReviewScrollCC && key!=MasterScrollCC) {
-                        if (!byte) { heldCC[key]=false; continue; }
-                        if (heldCC[key]) continue;
-                        heldCC[key]=true;
+                        if (!byte) {
+                            if (packet->timeStamp && packet->timeStamp<buttonPressAt[key]) continue;
+                            heldCC[key]=false;
+                        } else {
+                            if (heldCC[key]) continue;
+                            heldCC[key]=true;
+                            buttonPressAt[key]=packet->timeStamp;
+                        }
+                    }
+                    NSDictionary *localAction=nil;
+                    if ([gestures consume:fresh ? shown : nil status:status key:key value:byte action:&localAction]) {
+                        emit(localAction);
+                        continue;
                     }
                     if (fresh) emit(actionFor(shown,shownMaximum,status,key,byte));
                 }
@@ -206,7 +218,7 @@ static bool advanceLEDClock(double time,LEDWrite write) {
 }
 
 static void detach(bool returnLive) {
-    @synchronized(guard) { endRecord(true); shown=nil; }
+    @synchronized(guard) { endRecord(true); [gestures reset]; shown=nil; }
     usb_close();
     if (returnLive && ownership()==MIDI_OWN_USER && samePorts()) {
         updateLEDs(nil,userWrite);
@@ -232,7 +244,7 @@ static void attach(void) {
     if (yielded) return;
     @synchronized(guard) {
         parser=(MidiInput){0}; mode=MIDI_AWAIT_USER; generation++;
-        memset(heldCC,0,sizeof heldCC);
+        memset(heldCC,0,sizeof heldCC); memset(buttonPressAt,0,sizeof buttonPressAt);
     }
     if (MIDIPortConnectSource(inputPort,inputEndpoint,(void *)generation)
         || !midiWrite(user_mode_command,sizeof user_mode_command)
@@ -260,7 +272,7 @@ static void powerEvent(void *unused, io_service_t service, natural_t message, vo
     if (message==kIOMessageSystemWillSleep) {
         sleeping=true;
         if (connected) detach(true);
-        wanted=nil; pixels=nil; // Wait for a fresh host observation following wake.
+        hostFrame=nil; wanted=nil; pixels=nil; // Wait for a fresh host observation following wake.
         report(@"waiting", @"sleep");
     }
     if (message==kIOMessageSystemWillSleep || message==kIOMessageCanSystemSleep)
@@ -272,6 +284,14 @@ static void powerEvent(void *unused, io_service_t service, natural_t message, vo
 
 static void updateDevice(void) {
     if (sleeping) return;
+    NSDictionary *presentation;
+    @synchronized(guard) { presentation=[gestures presentation:hostFrame]; }
+    if (presentation && ![presentation isEqual:wanted]) {
+        wanted=presentation;
+        pixels=renderFrame(wanted,&wantedMaximum);
+        if (!pixels) { report(@"error", @"render_frame"); stopping=1; return; }
+        dirty=true;
+    }
     if (!connected) {
         if (now()-lastTry>=1 && wanted) { lastTry=now(); attach(); }
         return;
@@ -303,7 +323,14 @@ static bool validFrame(id frame) {
     if (![frame isKindOfClass:NSDictionary.class] || !stringField(frame[@"frameKey"]).length
         || ![frame[@"items"] isKindOfClass:NSArray.class] || ![frame[@"cells"] isKindOfClass:NSArray.class]
         || [frame[@"cells"] count]>64) return false;
-    for (NSString *key in @[@"bank",@"banks",@"page",@"pages",@"canNext",@"submitting",@"attentionOnly",@"activeChatsOnly",@"chatgptActivityUnavailable"])
+    if (frame[@"deviceOverlay"]) return false; // Local interaction state belongs to the device.
+    id dismissed=frame[@"dismissed"];
+    if (dismissed && ![dismissed isKindOfClass:NSArray.class]) return false;
+    for (id entry in dismissed)
+        if (![entry isKindOfClass:NSDictionary.class] ||
+            ![@[@"item",@"project"] containsObject:entry[@"target"] ?: @""] ||
+            !stringField(entry[@"id"]).length || ![entry[@"label"] isKindOfClass:NSString.class]) return false;
+    for (NSString *key in @[@"canUndo",@"bank",@"banks",@"page",@"pages",@"canNext",@"submitting",@"attentionOnly",@"activeChatsOnly",@"chatgptActivityUnavailable"])
         if (frame[key] && ![frame[key] isKindOfClass:NSNumber.class]) return false;
     if (frame[@"activeChatsOnly"] && (![frame[@"activeChatCount"] isKindOfClass:NSNumber.class] ||
         [frame[@"activeChatCount"] integerValue]<0)) return false;
@@ -327,10 +354,11 @@ static bool validFrame(id frame) {
     if (rows && (![rows isKindOfClass:NSArray.class] || [rows count]>8)) return false;
     for (id row in rows)
         if (![row isKindOfClass:NSDictionary.class] || !stringField(row[@"id"]).length ||
-            ![row[@"row"] isKindOfClass:NSNumber.class] || [row[@"row"] integerValue]<0 ||
+            (row[@"color"] && row[@"color"]!=NSNull.null && !colorToken(row[@"color"])) || ![row[@"row"] isKindOfClass:NSNumber.class] || [row[@"row"] integerValue]<0 ||
             [row[@"row"] integerValue]>7) return false;
     for (id cell in frame[@"cells"]) {
         if (![cell isKindOfClass:NSDictionary.class] || ![cell[@"row"] isKindOfClass:NSNumber.class]
+            || (cell[@"color"] && cell[@"color"]!=NSNull.null && !colorToken(cell[@"color"]))
             || (cell[@"unread"] && ![cell[@"unread"] isKindOfClass:NSNumber.class])
             || ![cell[@"column"] isKindOfClass:NSNumber.class] || ![cell[@"status"] isKindOfClass:NSString.class]) return false;
         if (cell[@"completing"] && ![cell[@"completing"] isKindOfClass:NSNumber.class]) return false;
@@ -344,17 +372,14 @@ static bool validFrame(id frame) {
 static bool acceptFrame(NSData *line) {
     id frame=[NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
     if (!validFrame(frame)) return false;
-    if (sleeping || [wanted isEqual:frame]) return true;
-    wanted=frame;
-    pixels=renderFrame(wanted,&wantedMaximum);
-    dirty=true;
-    return pixels!=nil;
+    if (!sleeping) hostFrame=frame;
+    return true;
 }
 
 #ifndef REVIEW_DEVICE_TEST
 int main(void) {
     @autoreleasepool {
-        guard=[NSObject new];
+        guard=[NSObject new]; gestures=[GridGestures new];
         mode=MIDI_LOST;
         signal(SIGINT,stop); signal(SIGTERM,stop); signal(SIGPIPE,SIG_IGN);
         if (MIDIClientCreate(CFSTR("Gridlith review"),NULL,NULL,&client)

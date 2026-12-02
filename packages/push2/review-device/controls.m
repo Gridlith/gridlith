@@ -21,7 +21,40 @@ static NSDictionary *cellForNote(NSDictionary *frame, uint8_t note) {
     return nil;
 }
 
+static const uint8_t paletteSlots[28] = {
+    1,25,3,37,38,8,7,40,9,10,11,13,43,44,15,14,48,47,16,17,19,22,34,50,51,26,52,122
+};
+
+BOOL colorToken(id value) {
+    return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID()
+        && [value doubleValue]==[value integerValue] && [value integerValue]>=0 && [value integerValue]<28;
+}
+
+static NSInteger perimeter(uint8_t note) {
+    NSInteger row=7-(note-36)/8, col=(note-36)%8;
+    if (!row) return col;
+    if (col==7) return 7+row;
+    if (row==7) return 21-col;
+    return col==0 ? 28-row : -1;
+}
+
+BOOL customControlsAvailable(NSDictionary *frame) {
+    return [frame[@"dismissed"] isKindOfClass:NSArray.class] && ![frame[@"submitting"] boolValue]
+        && ![frame[@"pending"] isKindOfClass:NSDictionary.class] && !selectedDraft(frame);
+}
+
+static NSDictionary *scene(NSDictionary *frame,uint8_t cc) {
+    for (NSDictionary *row in frame[@"rows"])
+        if ([row[@"row"] integerValue]==43-cc) return row;
+    return nil;
+}
+
 uint16_t padLight(NSDictionary *frame, uint8_t note) {
+    NSDictionary *overlay=frame[@"deviceOverlay"];
+    if (overlay) {
+        NSInteger index=perimeter(note);
+        return [overlay[@"kind"] isEqual:@"palette"] && index>=0 ? paletteSlots[index] : 0;
+    }
     NSDictionary *cell = cellForNote(frame,note);
     if (cell) {
         if ([cell[@"completing"] boolValue]) {
@@ -37,6 +70,8 @@ uint16_t padLight(NSDictionary *frame, uint8_t note) {
             return [cell[@"unread"] boolValue] ? (high ? HighBlink : RegularBlink) | color : color;
         }
         if ([cell[@"status"] isEqual:@"running"]) return RunningBlue;
+        if (colorToken(cell[@"color"]) && ![@[@"blocked",@"failed",@"done"] containsObject:cell[@"status"] ?: @""])
+            return paletteSlots[[cell[@"color"] integerValue]];
         if ([cell[@"status"] isEqual:@"idle"]) return 126;
         if ([cell[@"status"] isEqual:@"stale"]) return 124;
         NSDictionary *colors = @{@"blocked":@127, @"failed":@127, @"done":@126, @"review":@123};
@@ -47,6 +82,20 @@ uint16_t padLight(NSDictionary *frame, uint8_t note) {
 
 uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     if ([frame[@"submitting"] boolValue]) return 0;
+    NSDictionary *overlay=frame[@"deviceOverlay"];
+    if (overlay) {
+        if (cc==DismissCC) return 122;
+        if ([overlay[@"kind"] isEqual:@"palette"]) return cc==108 ? 122 : 0;
+        NSUInteger page=[overlay[@"page"] unsignedIntegerValue], count=[frame[@"dismissed"] count];
+        if (cc==62) return page>0 ? 122 : 0;
+        if (cc==63) return (page+1)*RestorePageSize<count ? 122 : 0;
+        return cc>=20 && cc<20+RestorePageSize && page*RestorePageSize+cc-20<count ? 122 : 0;
+    }
+    if (customControlsAvailable(frame)) {
+        if (cc==DismissedCC) return [frame[@"dismissed"] count] ? 122 : 0;
+        if (cc==UndoCC) return [frame[@"canUndo"] boolValue] ? 122 : 0;
+        if (cc==DismissCC || cc==ShiftCC) return [frame[@"rows"] count] || selectedItem(frame) ? 122 : 0;
+    }
     NSDictionary *item = selectedItem(frame);
     NSArray *options = item[@"options"];
     NSUInteger page = [frame[@"optionPage"] unsignedIntegerValue];
@@ -64,7 +113,8 @@ uint8_t buttonColor(NSDictionary *frame, uint8_t cc) {
     if (cc>=36 && cc<=43) {
         for (NSDictionary *project in frame[@"rows"])
             if ([project[@"row"] integerValue]==43-cc)
-                return [project[@"id"] isEqual:frame[@"focusedProjectId"]] ? 126 : 123;
+                return colorToken(project[@"color"]) ? paletteSlots[[project[@"color"] integerValue]] :
+                    ([project[@"id"] isEqual:frame[@"focusedProjectId"]] ? 126 : 123);
         return 0;
     }
     switch (cc) {
@@ -144,3 +194,99 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     }
     return out;
 }
+
+@implementation GridGestures {
+    BOOL _shift, _dismissHeld;
+    NSString *_dismissItem, *_dismissFrame;
+}
+
+- (void)reset {
+    _shift=NO; _dismissHeld=NO; _dismissItem=nil; _dismissFrame=nil; self.overlay=nil;
+}
+
+- (NSDictionary *)presentation:(NSDictionary *)base {
+    if (!base || !self.overlay) return base;
+    NSDictionary *overlay=self.overlay;
+    if (!customControlsAvailable(base)) { self.overlay=nil; return base; }
+    if ([overlay[@"kind"] isEqual:@"palette"]) {
+        NSArray *entries=[overlay[@"target"] isEqual:@"item"] ? base[@"cells"] : base[@"rows"];
+        BOOL exists=NO;
+        for (NSDictionary *entry in entries)
+            if ([entry[@"id"] isEqual:overlay[@"id"]] && ![entry[@"completing"] boolValue]) { exists=YES; break; }
+        if (!exists) { self.overlay=nil; return base; }
+    } else {
+        NSUInteger count=[base[@"dismissed"] count];
+        if (!count) { self.overlay=nil; return base; }
+        NSUInteger page=MIN([overlay[@"page"] unsignedIntegerValue],(count-1)/RestorePageSize);
+        if (page!=[overlay[@"page"] unsignedIntegerValue]) self.overlay=@{@"kind":@"dismissed",@"page":@(page)};
+    }
+    NSMutableDictionary *result=[base mutableCopy];
+    result[@"deviceOverlay"]=self.overlay;
+    return result;
+}
+
+- (BOOL)consume:(NSDictionary *)frame status:(uint8_t)status key:(uint8_t)key value:(uint8_t)value
+         action:(NSDictionary **)action {
+    BOOL cc=status==0xb0, pad=status==0x90 && key>=36 && key<=99 && value;
+    BOOL sceneKey=cc && key>=36 && key<=43 && value==127;
+    if (cc && key==ShiftCC) { _shift=value==127 && customControlsAvailable(frame); return YES; }
+    if (cc && key==DismissCC && !value && _dismissHeld) {
+        if (_dismissItem && customControlsAvailable(frame) && [_dismissItem isEqual:frame[@"selectedId"]] &&
+            [_dismissFrame isEqual:frame[@"frameKey"]] && !self.overlay)
+            *action=@{@"type":@"dismiss",@"target":@"item",@"id":_dismissItem,@"frameKey":_dismissFrame};
+        _dismissHeld=NO; _dismissItem=nil; _dismissFrame=nil;
+        return YES;
+    }
+    if (_dismissHeld && sceneKey) {
+        _dismissItem=nil; // The chord consumes its release even on a blank scene or during refresh.
+        NSDictionary *row=scene(frame,key);
+        if (row && customControlsAvailable(frame) && [_dismissFrame isEqual:frame[@"frameKey"]] && !self.overlay)
+            *action=@{@"type":@"dismiss",@"target":@"project",@"id":row[@"id"],@"frameKey":_dismissFrame};
+        _dismissFrame=nil;
+        return YES;
+    }
+    NSDictionary *overlay=frame[@"deviceOverlay"];
+    if (self.overlay || overlay) {
+        if (!overlay || ![self.overlay isEqual:overlay]) return YES;
+        if (cc && key==DismissCC && value==127) { self.overlay=nil; return YES; }
+        if ([overlay[@"kind"] isEqual:@"palette"]) {
+            NSInteger color=pad ? perimeter(key) : -1;
+            if (color>=0 || (cc && key==108 && value==127)) {
+                *action=@{@"type":@"setColor",@"target":overlay[@"target"],@"id":overlay[@"id"],
+                          @"color":color>=0 ? @(color) : NSNull.null,@"frameKey":frame[@"frameKey"]};
+                self.overlay=nil;
+            }
+        } else if (cc && value==127 && buttonColor(frame,key)) {
+            NSInteger page=[overlay[@"page"] integerValue];
+            if (key==62 || key==63) self.overlay=@{@"kind":@"dismissed",@"page":@(page+(key==62 ? -1 : 1))};
+            if (key>=20 && key<20+RestorePageSize) {
+                NSDictionary *entry=frame[@"dismissed"][page*RestorePageSize+key-20];
+                *action=@{@"type":@"restore",@"target":entry[@"target"],@"id":entry[@"id"],@"frameKey":frame[@"frameKey"]};
+                self.overlay=nil;
+            }
+        }
+        return YES;
+    }
+    if (!customControlsAvailable(frame)) return NO;
+    if (_shift && (pad || sceneKey)) {
+        NSDictionary *entry=pad ? cellForNote(frame,key) : scene(frame,key);
+        if (stringField(entry[@"id"]).length && ![entry[@"completing"] boolValue]) {
+            NSString *label=stringField(entry[@"name"]);
+            if (pad) for (NSDictionary *item in frame[@"items"])
+                if ([entry[@"id"] isEqual:item[@"id"]]) { label=stringField(item[@"title"]); break; }
+            self.overlay=@{@"kind":@"palette",@"target":pad ? @"item" : @"project",@"id":entry[@"id"],
+                           @"label":label.length ? label : entry[@"id"]};
+        }
+        return YES;
+    }
+    if (cc && value==127 && buttonColor(frame,key)) {
+        if (key==DismissCC) {
+            _dismissHeld=YES; _dismissFrame=frame[@"frameKey"]; _dismissItem=selectedItem(frame)[@"id"];
+            return YES;
+        }
+        if (key==DismissedCC) { self.overlay=@{@"kind":@"dismissed",@"page":@0}; return YES; }
+        if (key==UndoCC) { *action=@{@"type":@"undo",@"frameKey":frame[@"frameKey"]}; return YES; }
+    }
+    return NO;
+}
+@end
