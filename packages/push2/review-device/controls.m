@@ -231,8 +231,11 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
     BOOL sceneKey=cc && key>=36 && key<=43 && value==127;
     if (cc && key==ShiftCC) { _shift=value==127 && customControlsAvailable(frame); return YES; }
     if (cc && key==DismissCC && !value && _dismissHeld) {
-        if (_dismissItem && customControlsAvailable(frame) && [_dismissItem isEqual:frame[@"selectedId"]] &&
-            [_dismissFrame isEqual:frame[@"frameKey"]] && !self.overlay)
+        // A repaint temporarily clears the displayed frame. The host validates the saved
+        // press identity and frame key before changing any local preference.
+        BOOL sameSelection=!frame || (customControlsAvailable(frame) &&
+            [_dismissItem isEqual:frame[@"selectedId"]] && [_dismissFrame isEqual:frame[@"frameKey"]]);
+        if (_dismissItem && sameSelection && !self.overlay)
             *action=@{@"type":@"dismiss",@"target":@"item",@"id":_dismissItem,@"frameKey":_dismissFrame};
         _dismissHeld=NO; _dismissItem=nil; _dismissFrame=nil;
         return YES;

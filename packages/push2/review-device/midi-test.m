@@ -199,6 +199,12 @@ static void checkCustomization(void) {
     gesture(input,frame,0xb0,DismissCC,127);
     assert([gesture(input,frame,0xb0,DismissCC,0)[@"target"] isEqual:@"item"]);
     gesture(input,frame,0xb0,DismissCC,127);
+    NSDictionary *release=gesture(input,nil,0xb0,DismissCC,0);
+    assert([release[@"frameKey"] isEqual:frame[@"frameKey"]] && [release[@"id"] isEqual:@"task"]);
+    NSDictionary *duplicate=nil;
+    [input consume:frame status:0xb0 key:DismissCC value:0 action:&duplicate];
+    assert(!duplicate);
+    gesture(input,frame,0xb0,DismissCC,127);
     assert([gesture(input,frame,0xb0,43,127)[@"id"] isEqual:@"project"]);
     assert(!gesture(input,frame,0xb0,DismissCC,0));
     gesture(input,frame,0xb0,DismissCC,127);

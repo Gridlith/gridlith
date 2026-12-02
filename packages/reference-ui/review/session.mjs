@@ -667,7 +667,7 @@ export function createSession(
           if (event.target === 'project') label = grid.rows.find((row) => row.id === event.id)?.name;
           else if (
             event.target === 'item' &&
-            grid.cells.some((cell) => cell.id === event.id && !cell.completing)
+            (selectedId === event.id || grid.cells.some((cell) => cell.id === event.id && !cell.completing))
           ) {
             const task = records.find((record) => record.id === event.id);
             if (task) {

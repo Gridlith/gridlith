@@ -125,3 +125,23 @@ test('dismissal, color and undo survive restart; scoped concurrent operators can
       assert.equal((await stat(join(directory, file))).mode & 0o077, 0);
   }
 });
+
+test('preferences can target the inspected item after banking away but reject unrelated off-screen items', async () => {
+  const items = Array.from({ length: 9 }, (_, n) => task(String(n), 'a'));
+  const session = createSession({ list: async () => items }, {});
+  await session.refresh();
+  const act = (type, params = {}) => session.act({ type, ...params, frameKey: session.frame().frameKey });
+  await act('bank', { delta: 1 });
+  assert.deepEqual(
+    session.frame().cells.map((c) => c.id),
+    ['8'],
+  );
+  assert.equal(session.frame().selectedId, '0');
+  await act('dismiss', { target: 'item', id: '1' });
+  assert.equal(session.frame().dismissed.length, 0);
+  await act('setColor', { target: 'item', id: '0', color: 4 });
+  assert.equal(session.frame().items.find((i) => i.id === '0').color, 4);
+  await act('dismiss', { target: 'item', id: '0' });
+  assert.equal(session.frame().dismissed[0].id, '0');
+  assert.equal(session.frame().selectedId, null);
+});
