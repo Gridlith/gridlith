@@ -12,7 +12,7 @@ import {
   recordThreadDelivery,
 } from '../review/codex-thread.mjs';
 
-async function fixture(t, type = 'active') {
+async function fixture(t, type = 'active', activeFlags = []) {
   const root = await mkdtemp(join(tmpdir(), 'gridlith-thread-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const threadId = randomUUID(),
@@ -25,7 +25,9 @@ async function fixture(t, type = 'active') {
     async rpc(method, p) {
       if (method === 'thread/read') {
         assert.deepEqual(p, { threadId, includeTurns: false });
-        return { thread: { id: threadId, status: { type }, parentThreadId: null, ephemeral: false } };
+        return {
+          thread: { id: threadId, status: { type, activeFlags }, parentThreadId: null, ephemeral: false },
+        };
       }
       if (method === 'thread/loaded/list')
         return { data: type === 'unowned' ? [] : [threadId], nextCursor: null };
@@ -58,6 +60,7 @@ for (const type of ['active', 'idle'])
   }, async (t) => {
     const { source, intent, threadId, turnId, writes, root } = await fixture(t, type);
     assert.equal(intent.item.text, 'Which task should run next?');
+    assert.equal(intent.item.status, type === 'active' ? 'running' : 'idle');
     assert.equal(intent.item.projectId, `codex-project:${threadId}`);
     assert.equal(intent.item.primaryUrl, undefined);
     assert.deepEqual(await source.dispatchDraft(intent), { status: 'accepted', receiptId: intent.requestId });
@@ -133,3 +136,11 @@ test('ambiguous direct writes never fall back to another send', {
 if (!process.getuid)
   test('the Windows viewer refuses a POSIX-only chat outbox', async () =>
     assert.rejects(listQueuedThreadMessages(randomUUID()), /POSIX/));
+
+test('explicit waiting flags mark the enrolled chat for attention', {
+  skip: !process.getuid && 'native POSIX outbox',
+}, async (t) => {
+  const { intent } = await fixture(t, 'active', ['waitingOnApproval']);
+  assert.equal(intent.item.status, 'blocked');
+  assert.equal(intent.item.needsAttention, true);
+});

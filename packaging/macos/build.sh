@@ -39,6 +39,9 @@ cp "$repo/LICENSE" "$repo/NOTICE" "$resources/licenses/"
 mkdir -p "$resources/review-queue"
 cp "$repo/scripts/review-queue/"{sync,install_macos}.py "$resources/review-queue/"
 
+mkdir -p "$runtime/scripts/chat-inventory"
+cp "$repo/scripts/chat-inventory/import.mjs" "$runtime/scripts/chat-inventory/"
+
 # Ship only runtime files from the reviewed project. Preserve relative imports.
 mkdir -p "$runtime/packages/reference-ui/review" "$runtime/packages/paperclip"
 cp -R "$repo/packages/reference-ui/brand" "$runtime/packages/reference-ui/"

@@ -7,8 +7,11 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
-import { createCodexThreadSource } from './codex-thread.mjs';
+import { inventoryChatUrl } from './chat-inventory.mjs';
+import { createCodexActivityObserver } from './codex-activity.mjs';
+import { createCodexThreadSource, openOwner } from './codex-thread.mjs';
 import { createDemo } from './demo.mjs';
+import { desktopCatalog } from './desktop-catalog.mjs';
 import { createPortfolio, portfolioStore } from './portfolio.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
@@ -28,9 +31,10 @@ async function createProject(settings) {
 const portfolio =
   config?.scope === 'project' && typeof process.getuid === 'function'
     ? createPortfolio(config, {
-        store: portfolioStore(config),
+        store: portfolioStore(config, undefined, desktopCatalog(openOwner)),
         createProject,
         createThread: createCodexThreadSource,
+        observeCodex: createCodexActivityObserver(),
       })
     : null;
 const source = portfolio || (config ? await createProject(config) : createDemo());
@@ -55,9 +59,11 @@ const session = createSession(source, {
     if (!raw || !config) return;
     const url = new URL(raw);
     if (url.username || url.password) return;
-    if (item.sourceKind === 'codex-thread') {
-      if (kind === 'focus' && nativeControls && /^codex:\/\/threads\/[a-f0-9-]{36}$/.test(raw))
-        sendMac({ focusUrl: raw });
+    if (item.sourceKind === 'chat-inventory' || item.sourceKind === 'codex-thread') {
+      const target =
+        item.sourceKind === 'chat-inventory' ? inventoryChatUrl(item) : `codex://threads/${item.threadId}`;
+      if (!nativeControls || raw !== target || !['focus', 'closeTab'].includes(kind)) return;
+      sendMac(kind === 'focus' ? { focusUrl: target } : { closeFocusUrl: target });
       return;
     }
     const registeredDoc = kind === 'docs' && (portfolio ? portfolio.docsUrl(item.projectId) : config.docsUrl);

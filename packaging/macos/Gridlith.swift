@@ -249,6 +249,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     lazy var localKey = NSButton(checkboxWithTitle: "Store key as plaintext in a private file on this Mac", target: self, action: #selector(storageChoiceChanged))
     var menuItem: NSStatusItem!
     let reviewBrowser = ReviewBrowser()
+    let chatWindow = ChatFocusWindow()
     lazy var replyComposer = ReplyComposer()
     let draftWrites = DispatchQueue(label: "dev.gridlith.operator.draft-writes")
     var hostInput: FileHandle?
@@ -509,6 +510,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         proc.terminationHandler = { p in DispatchQueue.main.async {
             guard self.host === p else { return }
             self.reviewBrowser.reset()
+            self.chatWindow.reset()
             self.replyComposer.reset()
             if let input = self.hostInput { self.draftWrites.async { try? input.close() } }
             self.hostInput = nil
@@ -530,6 +532,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             self.sendToHost(["handsfreeStatus": ["message": message]], for: proc)
         }
         reviewBrowser.report = feedback
+        chatWindow.report = feedback
         replyComposer.report = feedback
         replyComposer.changed = { [weak self, weak proc] id, url, key, text in
             guard let self, let proc else { return }
@@ -572,21 +575,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         }
         if let raw = object["focusUrl"] as? String {
             if let thread = codexThreadURL(raw) {
-                guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
-                    reviewBrowser.report("Install the Codex desktop app to focus this thread.")
-                    return
-                }
-                NSWorkspace.shared.open([thread], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-                    if error != nil { DispatchQueue.main.async { self.reviewBrowser.report("Could not open the selected Codex thread.") } }
-                }
-            } else if let review = GitHubReview(raw) { reviewBrowser.focus(review.url) }
+                chatWindow.focus(thread)
+            } else if let chat = chatWebURL(raw) { reviewBrowser.focus(chat) } else if let review = GitHubReview(raw) { reviewBrowser.focus(review.url) }
             else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
                 if chromeIsDefault(for: url) { reviewBrowser.focus(url) }
                 else { reviewBrowser.reset(); NSWorkspace.shared.open(url) }
             }
         }
         if let raw = object["closeFocusUrl"] as? String {
-            if let review = GitHubReview(raw) { reviewBrowser.close(review.url) }
+            if let thread = codexThreadURL(raw) { chatWindow.close(thread) }
+            else if let chat = chatWebURL(raw) { reviewBrowser.close(chat) }
+            else if let review = GitHubReview(raw) { reviewBrowser.close(review.url) }
             else if let url = paperclipIssueURL(raw, origin: settings?.origin) {
                 if chromeIsDefault(for: url) { reviewBrowser.close(url) }
                 else { reviewBrowser.report("Close tab is available for Paperclip in Google Chrome.") }

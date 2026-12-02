@@ -206,6 +206,16 @@ private func verifyReviewControls() throws {
     for invalid in [threadURL + "?x", threadURL + "/", threadURL.uppercased(), threadURL + "\n"] {
         precondition(codexThreadURL(invalid) == nil)
     }
+    let webChat = "https://chatgpt.com/c/12345678-abcd-1234-9876-123456789abc"
+    precondition(chatWebURL(webChat)?.absoluteString == webChat)
+    for invalid in [webChat + "?q", webChat + "/", webChat.replacingOccurrences(of: ".com/", with: ".com.example/")] {
+        precondition(chatWebURL(invalid) == nil)
+    }
+    let neverFocused = ChatFocusWindow()
+    var windowStatus = ""
+    neverFocused.report = { windowStatus = $0 }
+    neverFocused.close(URL(string: threadURL)!)
+    precondition(windowStatus.contains("Press Focus"))
     let notification = Notification(name: NSText.didChangeNotification)
     composer.field.string = #"a quoted draft " & <script>"#
     composer.textDidChange(notification)

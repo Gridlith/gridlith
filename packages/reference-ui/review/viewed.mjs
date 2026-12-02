@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +20,14 @@ export function openViewedItems(config, home = homedir()) {
   }
   return {
     viewed,
+    onAttentionCleared(key) {
+      if (!fingerprint.test(key)) return;
+      try {
+        unlinkSync(join(directory, key));
+      } catch (error) {
+        if (error.code !== 'ENOENT') console.error('Could not clear viewed state for the next session.');
+      }
+    },
     onViewed(key) {
       if (!fingerprint.test(key)) return;
       try {
