@@ -52,9 +52,10 @@ test('private Claude Code import filters sidechains, validates process identity 
     encoding: 'utf8',
     env: { ...process.env, LC_ALL: 'C' },
   }).trim();
-  for (const [n, started] of [
-    [3, start],
-    [5, 'previous process'],
+  for (const [n, started, status] of [
+    [3, start, 'idle'],
+    [6, start, 'waiting'],
+    [5, 'previous process', 'waiting'],
   ]) {
     const record = {
       pid: process.pid,
@@ -63,7 +64,7 @@ test('private Claude Code import filters sidechains, validates process identity 
       sessionId: uuid(n),
       cwd: '/work/synthetic-project',
       updatedAt: Date.now(),
-      status: 'idle',
+      status,
       name: 'Live label',
     };
     await writeFile(join(sessions, `${n}.json`), JSON.stringify(record));
@@ -87,12 +88,13 @@ test('private Claude Code import filters sidechains, validates process identity 
   assert.doesNotMatch(raw, /private fixture text|\/work\/|procStart/);
   const fragment = JSON.parse(raw);
   assert.deepEqual(fragment.scope, scope);
-  assert.deepEqual(fragment.chats.map((c) => c.id).sort(), [uuid(1), uuid(3)]);
+  assert.deepEqual(fragment.chats.map((c) => c.id).sort(), [uuid(1), uuid(3), uuid(6)]);
   const archived = fragment.chats.find((c) => c.id === uuid(1));
   assert.equal(archived.state, 'stale');
   assert.equal(archived.title, 'Declared label');
   const live = fragment.chats.find((c) => c.id === uuid(3));
   assert.equal(live.state, 'idle');
+  assert.equal(fragment.chats.find((c) => c.id === uuid(6)).state, 'attention');
   assert.equal(live.title, 'Live label');
   assert.deepEqual(live.nativeProject, archived.nativeProject);
   assert.equal(live.nativeProject.name, 'synthetic-project');
