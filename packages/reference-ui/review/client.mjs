@@ -3,6 +3,16 @@ import { attachCustomization, setBaseColor } from './customization-client.mjs';
 import { refreshLabel, sourceLabel } from './observation-labels.mjs';
 import { showRowManager } from './portfolio-client.mjs';
 
+const prLabels = new Map([
+  ['action', 'My queue · Needs attention'],
+  ['draft', 'My queue · Draft'],
+  ['request', 'My queue · Request review'],
+  ['merge', 'My queue · Ready to merge'],
+  ['waiting', 'Other’s queue · Awaiting review'],
+  ['running', 'Checks running'],
+  ['stale', 'Pull request status unavailable'],
+]);
+
 const $ = (id) => document.getElementById(id);
 let state,
   lastRender,
@@ -96,6 +106,7 @@ function render(frame) {
   customization.update(frame);
   lastRender = key;
   const { cells, items, pending, receipt } = state;
+  $('pr-key').hidden = !state.rows?.some((row) => row.id === 'github:authored');
   $('connection').textContent = state.handsfreeStatus || state.notice;
   $('refresh-time').textContent = refreshLabel(state.lastRefreshAt);
   const controls = $('controls');
@@ -158,16 +169,23 @@ function render(frame) {
       const item = items.find((i) => i.id === cell.id);
       const pad = button(item.title, { type: 'pad', row, column }, false, cell.id === state.selectedId);
       pad.dataset.status = cell.status;
-      pad.title = `${item.project} · ${item.title} · ${cell.status}`;
+      const prLabel = prLabels.get(cell.prState);
+      if (prLabel) pad.dataset.prState = cell.prState;
+      const statusLabel = prLabel || cell.status;
+      pad.title = `${item.project} · ${item.title} · ${statusLabel}`;
       if (cell.attention === 'human') {
         pad.dataset.attention = cell.unread ? 'unread' : 'read';
         pad.dataset.priority = cell.priority === 'high' ? 'high' : 'regular';
-        const label = `${cell.unread ? 'Unread' : 'Read'} question, ${pad.dataset.priority} priority`;
-        pad.title += ` · ${label}`;
+        const label = `${cell.unread ? 'Unread' : 'Read'} ${prLabel || 'question'}, ${pad.dataset.priority} priority`;
+        pad.title = `${item.project} · ${item.title} · ${label}`;
         pad.setAttribute('aria-label', `${item.title}, ${label}`);
       }
-      if (!pad.hasAttribute('aria-label')) pad.setAttribute('aria-label', `${item.title}, ${cell.status}`);
-      if (cell.attention !== 'human' && !['running', 'blocked', 'failed', 'done'].includes(cell.status))
+      if (!pad.hasAttribute('aria-label')) pad.setAttribute('aria-label', `${item.title}, ${statusLabel}`);
+      if (
+        !prLabel &&
+        cell.attention !== 'human' &&
+        !['running', 'blocked', 'failed', 'done'].includes(cell.status)
+      )
         setBaseColor(pad, cell.color);
       customization.bind(pad, 'item', cell.id, item.title);
       grid.append(pad);
@@ -212,7 +230,9 @@ function render(frame) {
     const cell = cells.find((c) => c.id === item.id);
     const status = item.status || cell?.status;
     const metadata = [item.project];
-    if (status) metadata.push(`Status: ${status === 'running' ? 'working' : status}`);
+    const prLabel = prLabels.get(item.prState || cell?.prState);
+    if (prLabel) metadata.push(prLabel);
+    else if (status) metadata.push(`Status: ${status === 'running' ? 'working' : status}`);
     if ((item.attention || cell?.attention) === 'human')
       metadata.push(`${(item.priority || cell?.priority) === 'high' ? 'High' : 'Regular'} priority request`);
     const observation = sourceLabel(state.sourceObservations, item);

@@ -69,6 +69,13 @@ uint16_t padLight(NSDictionary *frame, uint8_t note) {
             const uint16_t color = 127;
             return [cell[@"unread"] boolValue] ? (high ? HighBlink : RegularBlink) | color : color;
         }
+        NSString *prState = stringField(cell[@"prState"]);
+        if (prState.length) {
+            NSDictionary *lights = @{@"action": @127, @"draft": @8, @"request": @8, @"merge": @126,
+                                     @"waiting": @125, @"running": @(RunningBlue), @"stale": @124};
+            NSNumber *light = lights[prState];
+            if (light) return light.unsignedShortValue;
+        }
         if ([cell[@"status"] isEqual:@"running"]) return RunningBlue;
         if (colorToken(cell[@"color"]) && ![@[@"blocked",@"failed",@"done"] containsObject:cell[@"status"] ?: @""])
             return paletteSlots[[cell[@"color"] integerValue]];

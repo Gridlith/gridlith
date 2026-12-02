@@ -193,7 +193,7 @@ export function portfolioStore(
 
 export function createPortfolio(
   config,
-  { store, createProject, createThread, observeCodex, readOpenCodex, now = Date.now },
+  { store, createProject, createThread, authoredPrSource, observeCodex, readOpenCodex, now = Date.now },
 ) {
   const uncertainReceipts = new Map();
   let openOwner,
@@ -297,7 +297,23 @@ export function createPortfolio(
       throw error;
     }
   }
+  let authoredRead;
+  const authoredRow = { id: 'github:authored', title: 'My PRs', readOnly: true };
+  let authoredSnapshot = { items: [], projects: [{ id: authoredRow.id, name: 'My PRs · loading' }] };
+  async function readAuthored(force) {
+    try {
+      authoredSnapshot = await authoredPrSource.listSnapshot({ force });
+    } catch {
+      authoredSnapshot = undefined;
+    }
+  }
   async function listSnapshot({ force = false } = {}) {
+    // A slow GitHub search must not delay the other rows or their controls.
+    // Its latest completed observation is collected on the next board refresh.
+    if (authoredPrSource && !authoredRead)
+      authoredRead = readAuthored(force).finally(() => {
+        authoredRead = undefined;
+      });
     const settings = await store.load().catch(() => ({ projects: [], threads: [] }));
     const rows = new Map([[config.projectId, { projectId: config.projectId, docsUrl: config.docsUrl }]]);
     for (const p of settings.projects) rows.set(p.projectId, p);
@@ -325,7 +341,9 @@ export function createPortfolio(
         }
       }),
     );
-    const next = new Map(),
+    if (authoredPrSource) results.splice(1, 0, { e: authoredRow, snapshot: authoredSnapshot });
+    const seen = new Set(),
+      next = new Map(),
       links = new Map(),
       items = [],
       completedIds = [],
@@ -335,10 +353,13 @@ export function createPortfolio(
         projects.push({ id: e.id, name: `${e.title || 'Project'} · unavailable` });
         continue;
       }
-      projects.push(...snapshot.projects);
+      if (e === authoredRow && snapshot.unavailable)
+        projects.push({ id: e.id, name: 'My PRs · unavailable' });
+      else projects.push(...snapshot.projects);
       for (const item of snapshot.items) {
-        requireValue(!next.has(item.id) && item.projectId === e.id);
-        next.set(item.id, src);
+        requireValue(!seen.has(item.id) && item.projectId === e.id);
+        seen.add(item.id);
+        if (!e.readOnly) next.set(item.id, src);
         items.push(item);
       }
       if (e.docs) links.set(e.id, e.docs);
