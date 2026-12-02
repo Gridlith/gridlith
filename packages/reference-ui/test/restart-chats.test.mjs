@@ -226,3 +226,29 @@ test('offline empty board persists a view toggle and retries its source on navig
   assert.equal(reads, 2);
   assert.equal(session.frame().cells[0].status, 'running');
 });
+
+test('first live refresh preserves explicit restored selection and deliberate bank navigation', async () => {
+  const store = memory();
+  const chats = Array.from({ length: 10 }, (_, index) => ({
+    ...chat,
+    id: id.slice(0, -2) + String(index).padStart(2, '0'),
+    title: `Chat ${index}`,
+  }));
+  const source = { listSnapshot: async () => inventorySnapshot(inventory(chats), [], [], now) };
+  await createSession(source, { restartStore: store }).refresh();
+  for (const scenario of ['selected', 'paged away', 'no selection']) {
+    const session = createSession(source, { restartStore: store });
+    async function act(event) {
+      await session.act({ ...event, frameKey: session.frame().frameKey }, true);
+    }
+    await act({ type: 'bank', delta: 1 });
+    const target = session.frame().cells[1];
+    if (scenario !== 'no selection') await act({ type: 'pad', row: target.row, column: target.column });
+    if (scenario === 'paged away') await act({ type: 'bank', delta: -1 });
+    await session.refresh();
+    const frame = session.frame();
+    assert.equal(frame.bank, scenario === 'paged away' ? 0 : 1);
+    if (scenario === 'no selection') assert.ok(frame.cells.some((cell) => cell.id === frame.selectedId));
+    else assert.equal(frame.selectedId, target.id);
+  }
+});

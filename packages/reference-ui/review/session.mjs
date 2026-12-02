@@ -639,11 +639,12 @@ export function createSession(
           .concat([...available.values()]);
         restoreProjectView();
         const selectable = (item) => !hidden(item) && inChatView(item);
-        if (resumeId) select(records.find((item) => item.id === resumeId && selectable(item))?.id || null);
-        else if (!loaded) select(records.find(selectable)?.id || null);
+        const resuming = !selectedId && resumeId;
+        if (resuming) select(records.find((item) => item.id === resumeId && selectable(item))?.id || null);
+        else if (!loaded && !selectedId) select(layout().cells.find((cell) => !cell.completing)?.id || null);
         else if (selectedId && (!current || !selectable(current))) select(null);
         else if (identity(selected()) !== before) resetQuestion();
-        if (followed || resumeId) followSelection();
+        if (followed || resuming) followSelection();
         resumeId = null;
         animate();
         loaded = true;
