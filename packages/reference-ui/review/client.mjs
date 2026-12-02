@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { refreshLabel, sourceLabel } from './observation-labels.mjs';
 import { showRowManager } from './portfolio-client.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -93,6 +94,7 @@ function render(frame) {
   lastRender = key;
   const { cells, items, pending, receipt } = state;
   $('connection').textContent = state.handsfreeStatus || state.notice;
+  $('refresh-time').textContent = refreshLabel(state.lastRefreshAt);
   const controls = $('controls');
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
@@ -202,6 +204,8 @@ function render(frame) {
     if (status) metadata.push(`Status: ${status === 'running' ? 'working' : status}`);
     if ((item.attention || cell?.attention) === 'human')
       metadata.push(`${(item.priority || cell?.priority) === 'high' ? 'High' : 'Regular'} priority request`);
+    const observation = sourceLabel(state.sourceObservations, item);
+    if (observation) metadata.push(observation);
     detail.append(node('small', metadata.join(' · ')), body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
     const nav = node('aside', '');
