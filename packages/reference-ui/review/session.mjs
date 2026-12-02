@@ -612,7 +612,10 @@ export function createSession(
               inventoryGroup: item.sourceKind === 'chat-inventory',
             });
         }
-        projects = projects
+        // The restored preview contains only chat groups. On first contact use
+        // the provider's enrolled row order before appending any cached groups.
+        const previousOrder = !loaded && restartBoundary.ids.size ? [] : projects;
+        projects = previousOrder
           .filter((p) => available.has(p.id))
           .map((p) => {
             const current = available.get(p.id);

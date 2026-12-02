@@ -140,9 +140,13 @@ test('prelaunch replay and older history cannot promote a restored row or move i
       [],
       now,
     );
-    snap.projects.unshift({ id: 'pinned', name: 'Pinned' });
+    snap.projects.unshift({ id: 'prs', name: 'Pull requests' }, { id: 'pinned', name: 'Pinned' });
     await session.refresh();
     const frame = session.frame();
+    assert.deepEqual(
+      frame.rows.slice(0, 2).map((row) => row.id),
+      ['prs', 'pinned'],
+    );
     assert.equal(frame.cells[0].status, 'stale');
     assert.equal(frame.rows.find((row) => row.row === frame.cells[0].row).name, 'Project');
     assert.equal(frame.items[0].canFocus, false);
