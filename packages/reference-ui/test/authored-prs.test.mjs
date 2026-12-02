@@ -134,7 +134,11 @@ test('search splits at the 1000 cap and follows cursors, and threads beyond the 
       if (!v.term.includes('created:')) return { search: { nodes: [], issueCount: 1005, pageInfo } };
       if (n === 2)
         return {
-          search: { nodes: [{ id: 'one' }], issueCount: 2, pageInfo: { hasNextPage: true, endCursor: 'a' } },
+          search: {
+            nodes: [null, {}, { id: 'one' }],
+            issueCount: 4,
+            pageInfo: { hasNextPage: true, endCursor: 'a' },
+          },
         };
       if (v.after === 'a') return { search: { nodes: [{ id: 'two' }], issueCount: 2, pageInfo } };
       return { search: { nodes: [{ id: 'three' }], issueCount: 1, pageInfo } };

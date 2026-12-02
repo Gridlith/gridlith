@@ -45,16 +45,21 @@ export async function githubQuery(query, variables = {}) {
       // A partial nodes lookup can contain null for a single inaccessible repository.
       try {
         const partial = JSON.parse(error.stdout);
+        const records = partial.data?.search ?? partial.data;
+        const prefix = partial.data?.search ? ['search', 'nodes'] : ['nodes'];
         if (
-          Array.isArray(partial.data?.nodes) &&
-          partial.errors?.every(
+          Array.isArray(records?.nodes) &&
+          partial.errors?.length &&
+          partial.errors.every(
             (e) =>
               ['FORBIDDEN', 'NOT_FOUND'].includes(e.type) &&
-              e.path?.[0] === 'nodes' &&
-              Number.isInteger(e.path[1]),
+              prefix.every((key, index) => e.path?.[index] === key) &&
+              Number.isInteger(e.path[prefix.length]) &&
+              e.path[prefix.length] >= 0 &&
+              e.path[prefix.length] < records.nodes.length,
           )
         ) {
-          for (const e of partial.errors) partial.data.nodes[e.path[1]] = null;
+          for (const e of partial.errors) records.nodes[e.path[prefix.length]] = null;
           return partial.data;
         }
       } catch {
@@ -112,8 +117,8 @@ export async function discover(query, login, now) {
         return;
       }
       for (const node of page.nodes) {
-        if (typeof node?.id !== 'string' || !node.id) throw Error('Invalid search result.');
-        ids.add(node.id);
+        // Search hits may disappear between pages. Recheck known IDs directly.
+        if (typeof node?.id === 'string' && node.id) ids.add(node.id);
       }
       after = nextPage(page.pageInfo, cursors);
     } while (after);
