@@ -51,6 +51,26 @@ static void drawLines(CGContextRef ctx, NSArray *lines, NSInteger start, NSInteg
     }
 }
 
+static NSString *observationTime(id value, BOOL date) {
+    NSString *stamp=stringField(value);
+    if (!stamp.length) return @"";
+    static NSISO8601DateFormatter *full,*whole;
+    static NSDateFormatter *timeOnly,*withDate;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        whole=[NSISO8601DateFormatter new];
+        full=[NSISO8601DateFormatter new];
+        full.formatOptions=whole.formatOptions|NSISO8601DateFormatWithFractionalSeconds;
+        timeOnly=[NSDateFormatter new];
+        timeOnly.timeStyle=NSDateFormatterMediumStyle;
+        withDate=[NSDateFormatter new];
+        withDate.dateStyle=NSDateFormatterShortStyle;
+        withDate.timeStyle=NSDateFormatterShortStyle;
+    });
+    NSDate *instant=[full dateFromString:stamp] ?: [whole dateFromString:stamp];
+    return instant ? [(date ? withDate : timeOnly) stringFromDate:instant] : @"";
+}
+
 static void drawOverlay(CGContextRef ctx, NSDictionary *frame) {
     NSDictionary *overlay=frame[@"deviceOverlay"];
     BOOL palette=[overlay[@"kind"] isEqual:@"palette"];
@@ -89,6 +109,9 @@ static void drawBoard(CGContextRef ctx, NSDictionary *frame, NSInteger *maxScrol
         (long)[frame[@"page"] integerValue]+1, (long)MAX(1,[frame[@"pages"] integerValue])];
     NSMutableArray *position = [NSMutableArray array];
     BOOL unavailable = [frame[@"chatgptActivityUnavailable"] boolValue];
+    NSString *refresh=observationTime(frame[@"lastRefreshAt"],NO);
+    if (frame[@"lastRefreshAt"])
+        [position addObject:refresh.length ? [@"Refresh " stringByAppendingString:refresh] : @"Awaiting refresh"];
     NSString *status=stringField(item[@"status"]);
     if (status.length) {
         [position addObject:[status isEqual:@"running"] ? @"Working" : status.capitalizedString];
@@ -139,6 +162,19 @@ static void drawBoard(CGContextRef ctx, NSDictionary *frame, NSInteger *maxScrol
     NSString *feedback = stringField(frame[@"handsfreeStatus"]);
     if (feedback.length)
         [text insertAttributedString:textStyle([feedback stringByAppendingString:@"\n"],17,YES,1) atIndex:0];
+    NSString *provider=[item[@"sourceKind"] isEqual:@"codex-thread"] ? @"codex" : stringField(item[@"inventorySource"]);
+    NSDictionary *names=@{@"codex":@"Codex",@"chatgpt":@"ChatGPT",@"grok-bot":@"Grok Bot",
+                          @"claude-code":@"Claude Code",@"claude-desktop":@"Claude Desktop"};
+    if (names[provider]) {
+        NSDictionary *sources=[frame[@"sourceObservations"] isKindOfClass:NSDictionary.class] ? frame[@"sourceObservations"] : nil;
+        NSDictionary *obs=[sources[provider] isKindOfClass:NSDictionary.class] ? sources[provider] : nil;
+        NSString *state=stringField(obs[@"status"]);
+        if (![@[@"available",@"stale"] containsObject:state]) state=@"unavailable";
+        NSString *when=observationTime(obs[@"observedAt"],YES);
+        NSString *evidence=[NSString stringWithFormat:@"%@ activity %@%@%@\n",names[provider],state,
+                            when.length ? @" · Observed " : @"",when];
+        [text insertAttributedString:textStyle(evidence,15,NO,.9) atIndex:0];
+    }
     NSArray *lines = wrappedLines(text);
     const NSInteger visibleRows = 6;
     *maxScroll = MAX(0,(NSInteger)lines.count-visibleRows);

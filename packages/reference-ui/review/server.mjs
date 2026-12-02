@@ -203,6 +203,7 @@ process.on('SIGUSR2', () => {
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/favicon.ico', ['../brand/favicon.ico', 'image/x-icon']],
+  ['/observation-labels.mjs', ['observation-labels.mjs', 'text/javascript']],
   ['/portfolio-client.mjs', ['portfolio-client.mjs', 'text/javascript']],
   ['/?manageRows=1', ['index.html', 'text/html']],
   ['/customization-client.mjs', ['customization-client.mjs', 'text/javascript']],

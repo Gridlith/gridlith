@@ -8,9 +8,10 @@
 <main>
   <h1>Session matrix</h1>
   <p id="connection" role="status">Connecting…</p>
+  <small id="refresh-time"></small>
   <nav aria-label="Matrix controls" id="controls"></nav>
   <details id="dismissed-panel" hidden><summary>Show dismissed</summary><ul id="dismissed-list"></ul></details>
-  <dialog id="color-picker" aria-labelledby="color-title"><h2 id="color-title"></h2><div id="color-ring" role="group" aria-label="Pad color palette"></div><button type="button" id="reset-color">Default color</button><button type="button" id="dismiss-target">Dismiss</button><button type="button" id="cancel-color">Cancel</button></dialog>
+  <dialog id="color-picker" aria-labelledby="color-title"><h2 id="color-title">Choose a color</h2><fieldset id="color-ring" aria-label="Pad color palette"></fieldset><button type="button" id="reset-color">Default color</button><button type="button" id="dismiss-target">Dismiss</button><button type="button" id="cancel-color">Cancel</button></dialog>
   <details id="row-manager" hidden>
     <summary>Manage rows</summary>
     <label>Paperclip project <select id="row-project"></select></label>

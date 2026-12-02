@@ -34,6 +34,21 @@ int main(void) {
         NSInteger maximum=0;
         NSData *pixels=renderFrame(frame,&maximum);
         assert(maximum==1 && pixels.length==FrameBytes);
+        NSMutableDictionary *observed=[frame mutableCopy];
+        NSMutableDictionary *chat=[item mutableCopy];
+        chat[@"sourceKind"]=@"chat-inventory"; chat[@"inventorySource"]=@"claude-code";
+        observed[@"items"]=@[chat];
+        observed[@"lastRefreshAt"]=@"2026-02-12T18:43:25.000Z";
+        observed[@"sourceObservations"]=@{@"claude-code":@{@"status":@"stale",@"observedAt":@"2026-02-10T13:12:04Z"}};
+        NSInteger observedScroll;
+        NSData *old=renderFrame(observed,&observedScroll);
+        observed[@"lastRefreshAt"]=@"2026-02-12T18:44:25.000Z";
+        NSData *recent=renderFrame(observed,&observedScroll);
+        assert(memcmp(old.bytes,recent.bytes,19*Stride)); // Board time is visible in the header.
+        observed[@"sourceObservations"]=@{};
+        NSData *missing=renderFrame(observed,&observedScroll);
+        assert(!memcmp(recent.bytes,missing.bytes,19*Stride));
+        assert(memcmp((const uint8_t *)recent.bytes+20*Stride,(const uint8_t *)missing.bytes+20*Stride,110*Stride));
         const uint8_t *wire=pixels.bytes;
         const uint8_t pattern[]={231,243,231,255};
         for (unsigned y=0;y<Height;y++)
