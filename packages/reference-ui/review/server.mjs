@@ -203,6 +203,8 @@ const files = new Map([
   ['/favicon.ico', ['../brand/favicon.ico', 'image/x-icon']],
   ['/portfolio-client.mjs', ['portfolio-client.mjs', 'text/javascript']],
   ['/?manageRows=1', ['index.html', 'text/html']],
+  ['/customization-client.mjs', ['customization-client.mjs', 'text/javascript']],
+  ['/pad-palette.mjs', ['pad-palette.mjs', 'text/javascript']],
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);
