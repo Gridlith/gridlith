@@ -3,6 +3,18 @@ import AppKit
 import Foundation
 
 func verifyLocalViewerStorage() throws {
+    var wake = WakeRefresh()
+    let periodic = wake.pending
+    precondition(wake.finish(periodic) == .none)
+    wake.request()
+    precondition(wake.finish(periodic) == .collectAgain)
+    let firstWake = wake.pending
+    wake.request()
+    precondition(wake.finish(firstWake) == .collectAgain)
+    let latestWake = wake.pending
+    precondition(wake.finish(latestWake) == .notifyHost)
+    precondition(wake.finish(latestWake) == .none)
+
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let suite = "gridlith-key-test-" + UUID().uuidString
     let prefs = UserDefaults(suiteName: suite)!
