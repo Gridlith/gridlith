@@ -28,7 +28,8 @@ export function setBaseColor(button, token) {
 export function attachCustomization(getFrame, send) {
   function act(type, fields) {
     const frame = getFrame();
-    if (frame && !frame.submitting) send({ type, ...fields, frameKey: frame.frameKey });
+    if (frame && !frame.pending && !frame.draft && !frame.submitting)
+      send({ type, ...fields, frameKey: frame.frameKey });
   }
   function choose(color) {
     if (!target) return;
@@ -70,7 +71,7 @@ export function attachCustomization(getFrame, send) {
     target = undefined;
   });
   function open(kind, id, label) {
-    if (getFrame()?.submitting) return;
+    if (getFrame()?.pending || getFrame()?.draft || getFrame()?.submitting) return;
     target = { kind, id };
     document.getElementById('color-title').textContent = label;
     dismissTarget.textContent = kind === 'project' ? 'Dismiss row' : 'Dismiss cell';
@@ -85,7 +86,10 @@ export function attachCustomization(getFrame, send) {
   }
   return {
     trigger(label, kind, id, title) {
-      return localButton(label, () => open(kind, id, title));
+      const button = localButton(label, () => open(kind, id, title));
+      const frame = getFrame();
+      button.disabled = Boolean(frame?.submitting || frame?.pending || frame?.draft);
+      return button;
     },
     bind(button, kind, id, title) {
       button.addEventListener(
@@ -102,7 +106,10 @@ export function attachCustomization(getFrame, send) {
     update(frame) {
       if (
         dialog.open &&
-        (!target ||
+        (frame.pending ||
+          frame.draft ||
+          frame.submitting ||
+          !target ||
           !(target.kind === 'item'
             ? frame.cells?.some((c) => c.id === target.id && !c.completing)
             : frame.rows?.some((r) => r.id === target.id)))

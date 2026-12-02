@@ -653,6 +653,7 @@ export function createSession(
       case 'dismiss':
       case 'restore':
       case 'undo': {
+        if (pending || draft) return;
         let label, parentRow;
         if (event.type === 'setColor' || event.type === 'dismiss') {
           const grid = layout();

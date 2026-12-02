@@ -101,7 +101,9 @@ function render(frame) {
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
     button('Next question', { type: 'next' }, state.canNext === false),
   );
-  controls.append(button('Undo', { type: 'undo' }, !state.canUndo || state.submitting));
+  controls.append(
+    button('Undo', { type: 'undo' }, !state.canUndo || state.submitting || !!state.pending || !!state.draft),
+  );
   if (typeof state.activeChatsOnly === 'boolean') {
     const view = button(
       state.activeChatsOnly ? 'Active chats' : 'All chats',
