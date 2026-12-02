@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { attachCustomization, setBaseColor } from './customization-client.mjs';
+import { attachCustomization, customizationEntry, setBaseColor } from './customization-client.mjs';
 import { refreshLabel, sourceLabel } from './observation-labels.mjs';
 import { showRowManager } from './portfolio-client.mjs';
 
@@ -251,8 +251,7 @@ function render(frame) {
       ),
       button('Open document', { type: 'docs' }, !item.canDocs),
     );
-    const activeCell = cells.find((c) => c.id === item.id && !c.completing);
-    if (activeCell) {
+    if (customizationEntry(state, 'item', item.id)) {
       nav.append(
         button(
           'Dismiss',
@@ -261,7 +260,7 @@ function render(frame) {
         ),
         customization.trigger('Cell color', 'item', item.id, item.title),
       );
-      const row = state.rows.find((r) => r.row === activeCell.row);
+      const row = cell && state.rows.find((r) => r.row === cell.row);
       if (row) nav.append(customization.trigger('Row options', 'project', row.id, row.name));
     }
     detail.append(nav);

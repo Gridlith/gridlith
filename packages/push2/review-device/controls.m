@@ -236,7 +236,7 @@ NSDictionary *actionFor(NSDictionary *frame, NSInteger maximum, uint8_t status, 
          action:(NSDictionary **)action {
     BOOL cc=status==0xb0, pad=status==0x90 && key>=36 && key<=99 && value;
     BOOL sceneKey=cc && key>=36 && key<=43 && value==127;
-    if (cc && key==ShiftCC) { _shift=value==127 && customControlsAvailable(frame); return YES; }
+    if (cc && key==ShiftCC) { _shift=value==127 && (!frame || customControlsAvailable(frame)); return YES; }
     if (cc && key==DismissCC && !value && _dismissHeld) {
         // A repaint temporarily clears the displayed frame. The host validates the saved
         // press identity and frame key before changing any local preference.

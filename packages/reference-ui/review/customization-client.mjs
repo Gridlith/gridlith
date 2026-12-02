@@ -12,6 +12,12 @@ function localButton(label, action) {
   button.onclick = action;
   return button;
 }
+export function customizationEntry(frame, kind, id) {
+  if (kind === 'project') return frame.rows?.find((row) => row.id === id);
+  const cell = frame.cells?.find((c) => c.id === id);
+  if (cell) return cell.completing ? undefined : cell;
+  if (frame.selectedId === id) return frame.items?.find((item) => item.id === id);
+}
 export function setBaseColor(button, token) {
   if (!Number.isInteger(token) || !palette[token]) return;
   const [, hex] = palette[token];
@@ -78,7 +84,8 @@ export function attachCustomization(getFrame, send) {
     document.getElementById('reset-color').textContent =
       kind === 'project' ? 'Default row color' : 'Use row color';
     const frame = getFrame();
-    const entry = (kind === 'project' ? frame.rows : frame.cells).find((x) => x.id === id);
+    const entry = customizationEntry(frame, kind, id);
+    if (!entry) return;
     for (const [i, swatch] of Array.from(ring.children).entries()) {
       swatch.setAttribute('aria-pressed', String(entry?.color === i));
     }
@@ -110,9 +117,7 @@ export function attachCustomization(getFrame, send) {
           frame.draft ||
           frame.submitting ||
           !target ||
-          !(target.kind === 'item'
-            ? frame.cells?.some((c) => c.id === target.id && !c.completing)
-            : frame.rows?.some((r) => r.id === target.id)))
+          !customizationEntry(frame, target.kind, target.id))
       )
         dialog.close();
       const entries = frame.dismissed || [];
