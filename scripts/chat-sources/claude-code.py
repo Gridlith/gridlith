@@ -106,7 +106,7 @@ def live_sessions(root, now, check_process=live_process):
         if type(millis) not in (int, float) or not 0 < millis <= (now + 60) * 1000:
             continue
         chat = {"source": "claude-code", "id": sid, "open": True, "updatedAt": iso(millis / 1000)}
-        chat["state"] = {"busy": "working", "idle": "idle", "waiting_for_permission": "attention"}.get(
+        chat["state"] = {"busy": "working", "idle": "idle", "waiting": "attention", "waiting_for_permission": "attention"}.get(
             record.get("status"), "stale")
         if name := label(record.get("name")):
             chat["title"] = name
