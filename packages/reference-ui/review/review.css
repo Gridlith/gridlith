@@ -180,6 +180,7 @@ main {
     );
   }
 }
+#grid button[data-pr-state="merge"]:not([data-attention]),
 #grid button[data-status="idle"]:not([data-attention]),
 [data-swatch="idle"],
 #grid button[data-status="done"]:not([data-attention]),
