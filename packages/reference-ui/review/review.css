@@ -203,6 +203,14 @@ main {
 [data-swatch="other"] {
   background: var(--other);
 }
+#grid button:is([data-pr-state="draft"], [data-pr-state="request"]):not([data-attention]),
+[data-swatch="pr-amber"] {
+  background: #805800;
+}
+#grid button[data-pr-state="waiting"]:not([data-attention]),
+[data-swatch="pr-waiting"] {
+  background: var(--running);
+}
 #grid button[data-status][aria-pressed="true"],
 [data-swatch="selected"] {
   background: #80f3ff;

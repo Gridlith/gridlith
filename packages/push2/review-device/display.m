@@ -113,7 +113,12 @@ static void drawBoard(CGContextRef ctx, NSDictionary *frame, NSInteger *maxScrol
     if (frame[@"lastRefreshAt"])
         [position addObject:refresh.length ? [@"Refresh " stringByAppendingString:refresh] : @"Awaiting refresh"];
     NSString *status=stringField(item[@"status"]);
-    if (status.length) {
+    NSDictionary *prLabels = @{@"action": @"My queue · Needs attention", @"draft": @"My queue · Draft",
+        @"request": @"My queue · Request review", @"merge": @"My queue · Ready to merge",
+        @"waiting": @"Other’s queue · Awaiting review", @"running": @"Checks running", @"stale": @"PR status unavailable"};
+    NSString *prLabel = prLabels[stringField(item[@"prState"])];
+    if (prLabel) [position addObject:prLabel];
+    else if (status.length) {
         [position addObject:[status isEqual:@"running"] ? @"Working" : status.capitalizedString];
         if ([item[@"attention"] isEqual:@"human"])
             [position addObject:[item[@"priority"] isEqual:@"high"] ? @"High priority request" : @"Regular request"];
