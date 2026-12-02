@@ -46,6 +46,13 @@ test('reopening a board restores only scoped display metadata and preserves inde
   reopened.restartStore.setItems([]);
   assert.equal(reopened.restartStore.read().items.length, 1);
   parallel.restartStore.setView(true);
+  // Both hosts first see an empty slot. The later observation must win even
+  // when it is the second insert, and the older host must not delete it.
+  const other = { ...row, chatId: 'other', id: 'codex:other' };
+  reopened.restartStore.setItems([other]);
+  parallel.restartStore.setItems([{ ...other, observedAt: '2026-03-01T00:00:00Z' }]);
+  reopened.restartStore.setItems([]);
+  assert.equal(reopened.restartStore.read().items[0].observedAt, '2026-03-01T00:00:00Z');
   parallel.close();
   reopened.close();
   const separate = openBoardPreferences({ ...cfg, userId: 'different' }, home);

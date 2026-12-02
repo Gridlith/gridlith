@@ -46,7 +46,10 @@ export function chatRestartStore(db) {
   const view = db.prepare('SELECT active FROM chat_view WHERE singleton=1');
   const select = db.prepare('SELECT cache_key, metadata FROM open_chat_cache ORDER BY rowid');
   const saveView = db.prepare('INSERT OR REPLACE INTO chat_view VALUES(1,?)');
-  const add = db.prepare('INSERT OR IGNORE INTO open_chat_cache VALUES(?,?)');
+  const add = db.prepare(`INSERT INTO open_chat_cache VALUES(?,?) ON CONFLICT(cache_key)
+    DO UPDATE SET metadata=excluded.metadata WHERE
+      julianday(json_extract(excluded.metadata,'$.observedAt')) >
+      julianday(json_extract(open_chat_cache.metadata,'$.observedAt'))`);
   const update = db.prepare(`UPDATE open_chat_cache SET metadata=? WHERE cache_key=? AND
     (metadata=? OR julianday(?) > julianday(json_extract(metadata,'$.observedAt')))`);
   const remove = db.prepare('DELETE FROM open_chat_cache WHERE cache_key=? AND metadata=?');
