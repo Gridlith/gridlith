@@ -836,3 +836,25 @@ test('outage recovery restores the same non-chat task without rearming its answe
   assert.equal(session.frame().selectedId, 'second');
   assert.equal(session.frame().pending, null);
 });
+
+test('wake refresh rereads a newly published inventory after a pending periodic refresh', async () => {
+  const first = Promise.withResolvers();
+  const requests = [];
+  const session = createSession(
+    {
+      listSnapshot: ({ force }) => {
+        requests.push(force);
+        return force ? { items: [], sourceObservations: { codex: { status: 'available' } } } : first.promise;
+      },
+    },
+    {},
+  );
+  const periodic = session.refresh();
+  const wake = session.refresh({ force: true });
+  const repeatedWake = session.refresh({ force: true });
+  assert.deepEqual(requests, [false]);
+  first.resolve({ items: [], sourceObservations: { codex: { status: 'stale' } } });
+  await Promise.all([periodic, wake, repeatedWake]);
+  assert.deepEqual(requests, [false, true]);
+  assert.equal(session.frame().sourceObservations.codex.status, 'available');
+});
