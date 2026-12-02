@@ -29,7 +29,7 @@ def refresh_code(existing, home, now):
             updated = max(chat["updatedAt"], entry["updatedAt"])
             chat.update(entry, updatedAt=updated)
         else:
-            chat.pop("open", None)
+            chat["open"] = False
             chat["state"] = "stale"
         result.append(chat)
     for sid, entry in live.items():
@@ -44,7 +44,7 @@ def refresh_grok(existing, home, now):
     for row in live:
         if row["id"] in prior:
             chat = {**prior[row["id"]], **row}
-            if not row.get("open"):
+            if "open" not in row:
                 chat.pop("open", None)
             result.append(chat)
     if existing and not result:

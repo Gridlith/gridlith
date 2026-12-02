@@ -48,7 +48,7 @@ test('only active-account visible bot metadata is imported, each in its own proj
     schemaVersion: 4,
     value: {
       rows: [
-        row('first'),
+        { ...row('first'), awaitingUserResponse: null },
         { ...row('second'), awaitingUserResponse: true },
         { ...row('hidden'), isHiddenFromSidebar: true },
         { ...row('removed'), isRemovedFromSidebar: true },
@@ -84,7 +84,7 @@ test('only active-account visible bot metadata is imported, each in its own proj
   );
   assert.ok(imported.chats.every((c) => !('url' in c) && c.source === 'grok-bot'));
   assert.notEqual(imported.chats[0].nativeProject.id, imported.chats[1].nativeProject.id);
-  assert.equal(imported.chats[0].open, undefined);
+  assert.equal(imported.chats[0].open, false);
   assert.equal(imported.chats[1].open, true);
   await writeFile(roster(active), JSON.stringify({ ...fixture, schemaVersion: 5 }));
   assert.notEqual(run().status, 0);

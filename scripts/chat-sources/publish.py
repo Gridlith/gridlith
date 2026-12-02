@@ -35,6 +35,8 @@ def chat_metadata(chat, fresh):
     if fresh and chat.get("open") is True and (row["source"] == "claude-code" or
             (row["source"] == "grok-bot" and row["state"] == "attention")):
         row["open"] = True
+    if fresh and chat.get("open") is False and row["source"] in ("claude-code", "grok-bot"):
+        row["open"] = False
     if not fresh:
         row["state"] = "stale"
     if chat.get("priority") in ("regular", "high"):
