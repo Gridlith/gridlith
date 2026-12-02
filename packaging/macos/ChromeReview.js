@@ -4,6 +4,11 @@ function resource(address) {
   const chat =
     /^https:\/\/chatgpt\.com\/c\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?(?:[?#].*)?$/.exec(address);
   if (chat) return `chat:${chat[1]}`;
+  const claude =
+    /^https:\/\/claude\.ai\/(chat\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|cowork\/cse_[a-zA-Z0-9]+)\/?(?:[?#].*)?$/.exec(
+      address,
+    );
+  if (claude) return `claude:${claude[1]}`;
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:[/?#]|$)/i.exec(
     address,
   );

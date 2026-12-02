@@ -4,7 +4,13 @@ import { chmod, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { applyCodexActivity, inventorySnapshot, loadChatInventory } from '../review/chat-inventory.mjs';
+import {
+  applyCodexActivity,
+  inventoryChatUrl,
+  inventorySnapshot,
+  loadChatInventory,
+  loadExternalInventory,
+} from '../review/chat-inventory.mjs';
 import { createPortfolio } from '../review/portfolio.mjs';
 import { createSession } from '../review/session.mjs';
 
@@ -479,6 +485,92 @@ test('a view toggle preserves an enrolled thread draft and the original physical
   assert.equal(session.frame().draft.nonce, nonce);
   await session.act({ type: 'record', pressed: false, frameKey }, true);
   assert.deepEqual(commands[1].record, { ...commands[0].record, pressed: false });
+});
+
+test('external metadata keeps provider identity and enables only verified Claude destinations', async () => {
+  const project = { id: 'native', name: 'Workshop' };
+  const workstream = { id: 'tasks', name: 'Fixtures' };
+  const url = `https://claude.ai/chat/${uuid(4)}`;
+  const input = inventory([
+    chat(4, {
+      source: 'claude-desktop',
+      url,
+      nativeProject: project,
+      nativeWorkstream: workstream,
+      state: 'working',
+    }),
+    chat(4, { source: 'claude-code', url, nativeProject: project, state: 'attention' }),
+    chat(4, { source: 'grok-bot', id: 'feed-47', url, nativeProject: project, state: 'stale' }),
+    chat(5, { source: 'claude-desktop', url, state: 'idle' }),
+    chat(6, { source: 'claude-desktop', url: `https://claude.ai/chat/${uuid(6)}?redirect=other` }),
+  ]);
+  input.observedAt = new Date().toISOString();
+  const board = { id: scope.projectId, name: 'Board' };
+  const store = {
+    load: async () => ({ projects: [], threads: [] }),
+    loadExternalInventory: async () => input,
+  };
+  const source = createPortfolio(scope, {
+    store,
+    createProject: () => ({ listSnapshot: async () => ({ projects: [board], items: [] }) }),
+  });
+  const snapshot = await source.listSnapshot();
+  assert.equal(snapshot.chatgptActivityUnavailable, true);
+  assert.equal(snapshot.items.length, 5);
+  assert.deepEqual(
+    snapshot.items.map((x) => x.sourceUrl),
+    [url, undefined, undefined, undefined, undefined],
+  );
+  assert.deepEqual(
+    snapshot.items.map((x) => x.status),
+    ['running', 'blocked', 'stale', 'idle', 'idle'],
+  );
+  assert.equal(new Set(snapshot.items.map((x) => x.id)).size, 5);
+  assert.equal(snapshot.items[0].projectName, 'Workshop · Fixtures');
+  assert.equal(snapshot.items[1].projectId, snapshot.items[2].projectId);
+  const session = createSession(source, { macControl() {} });
+  await session.refresh();
+  assert.equal(session.frame().activeChatCount, 2);
+  for (const item of session.frame().items) {
+    assert.equal(item.canFocus, item.id === snapshot.items[0].id);
+    assert.equal(item.canCloseTab, item.canFocus);
+    assert.equal(item.canDraft, false);
+  }
+  assert.throws(() => source.dispatchDraft({ item: snapshot.items[0] }));
+  input.observedAt = time;
+  await session.refresh();
+  assert.equal(session.frame().activeChatCount, 0);
+  input.chats = [chat(1)];
+  assert.deepEqual((await source.listSnapshot()).projects, [board]);
+});
+
+test('external feed is independently scoped and private', {
+  skip: !process.getuid && 'POSIX registry',
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'gridlith-external-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'external-chats.json');
+  await writeFile(file, JSON.stringify(inventory([])), { mode: 0o600 });
+  assert.equal(await loadChatInventory(scope, dir), null);
+  assert.equal((await loadExternalInventory(scope, dir)).version, 1);
+  await assert.rejects(loadExternalInventory({ ...scope, userId: 'another' }, dir));
+  await chmod(file, 0o644);
+  await assert.rejects(loadExternalInventory(scope, dir));
+});
+
+test('Cowork focus requires its exact case-sensitive canonical source link', () => {
+  const chatId = 'cse_AbC19';
+  const sourceUrl = `https://claude.ai/cowork/${chatId}`;
+  const item = { chatId, id: `claude-desktop:${chatId}`, inventorySource: 'claude-desktop', sourceUrl };
+  assert.equal(inventoryChatUrl(item), sourceUrl);
+  for (const invalid of [
+    sourceUrl.toLowerCase(),
+    `${sourceUrl}/`,
+    `${sourceUrl}#other`,
+    sourceUrl.replace('cowork', 'chat'),
+    sourceUrl.replace('.ai', '.ai.example'),
+  ])
+    assert.equal(inventoryChatUrl({ ...item, sourceUrl: invalid }), undefined);
 });
 
 test('enrolled chat re-arms unread on a new attention episode with identical text', async () => {

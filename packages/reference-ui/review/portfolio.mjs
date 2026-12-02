@@ -5,7 +5,13 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { applyCodexActivity, inventorySnapshot, loadChatInventory } from './chat-inventory.mjs';
+import {
+  applyCodexActivity,
+  externalInventorySnapshot,
+  inventorySnapshot,
+  loadChatInventory,
+  loadExternalInventory,
+} from './chat-inventory.mjs';
 
 const keys = ['origin', 'companyId', 'projectId', 'userId'];
 const projectId = /^[a-z\d][a-z\d_-]{0,127}$/i;
@@ -176,6 +182,7 @@ export function portfolioStore(
     load,
     add,
     readHandoff,
+    loadExternalInventory: () => loadExternalInventory(config, dir),
     loadInventory: async (threads = []) => {
       const snapshot = await loadChatInventory(config, dir);
       return refreshCatalog ? refreshCatalog(snapshot, threads) : snapshot;
@@ -279,6 +286,14 @@ export function createPortfolio(config, { store, createProject, createThread, ob
       }
     } catch {
       // Unavailable or invalid inventory leaves the authorized project sources usable.
+    }
+    // A missing or invalid external feed cannot hide the desktop catalog or enrolled rows.
+    try {
+      const external = externalInventorySnapshot(await store.loadExternalInventory?.(), projects);
+      projects.push(...external.projects);
+      items.push(...external.items);
+    } catch {
+      // Retain independently verified sources.
     }
     routes = next;
     documents = links;

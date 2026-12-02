@@ -211,6 +211,11 @@ private func verifyReviewControls() throws {
     for invalid in [webChat + "?q", webChat + "/", webChat.replacingOccurrences(of: ".com/", with: ".com.example/")] {
         precondition(chatWebURL(invalid) == nil)
     }
+    for url in ["https://claude.ai/cowork/cse_Example1", "https://claude.ai/chat/12345678-abcd-1234-9876-123456789abc"] {
+        precondition(chatWebURL(url)?.absoluteString == url)
+        precondition(chatWebURL(url + "/next") == nil)
+        precondition(chatWebURL(url + "?redirect=test") == nil)
+    }
     let neverFocused = ChatFocusWindow()
     var windowStatus = ""
     neverFocused.report = { windowStatus = $0 }

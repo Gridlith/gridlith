@@ -5,6 +5,15 @@ import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const desktopSources = ['codex', 'chatgpt'];
+const externalSources = ['grok-bot', 'claude-desktop', 'claude-code'];
+const names = {
+  codex: 'Codex',
+  chatgpt: 'ChatGPT',
+  'grok-bot': 'Grok Bot',
+  'claude-desktop': 'Claude Desktop',
+  'claude-code': 'Claude Code',
+};
 const scopeKeys = ['origin', 'companyId', 'projectId', 'userId'];
 const maxBytes = 32 * 1024 * 1024;
 const freshness = 15 * 60 * 1000;
@@ -16,8 +25,12 @@ function requireValue(value) {
 function label(value, max) {
   return typeof value === 'string' && value.length <= max && value.trim() && !/\p{Cc}/u.test(value);
 }
-function sourceKey({ source, id }) {
-  requireValue(['codex', 'chatgpt'].includes(source) && typeof id === 'string' && uuid.test(id));
+function sourceKey({ source, id }, external) {
+  requireValue(
+    external
+      ? externalSources.includes(source) && label(id, 160)
+      : desktopSources.includes(source) && typeof id === 'string' && uuid.test(id),
+  );
   return `${source}:${id}`;
 }
 function timestamp(value) {
@@ -34,13 +47,18 @@ function groupKey(...parts) {
 }
 
 export function inventoryChatUrl(item) {
-  if (
-    !item ||
-    !['codex', 'chatgpt'].includes(item.inventorySource) ||
-    !uuid.test(item.chatId) ||
-    item.id !== `${item.inventorySource}:${item.chatId}`
-  )
-    return undefined;
+  if (!item?.chatId || item.id !== `${item.inventorySource}:${item.chatId}`) return undefined;
+  if (item.inventorySource === 'claude-desktop') {
+    const route = uuid.test(item.chatId)
+      ? 'chat'
+      : /^cse_[a-zA-Z0-9]+$/.test(item.chatId)
+        ? 'cowork'
+        : undefined;
+    if (!route) return undefined;
+    const expected = `https://claude.ai/${route}/${item.chatId}`;
+    return item.sourceUrl === expected ? expected : undefined;
+  }
+  if (!desktopSources.includes(item.inventorySource) || !uuid.test(item.chatId)) return undefined;
   return item.inventorySource === 'codex'
     ? `codex://threads/${item.chatId}`
     : `https://chatgpt.com/c/${item.chatId}`;
@@ -48,13 +66,18 @@ export function inventoryChatUrl(item) {
 
 // The collector replaces a complete, scoped metadata inventory by rename. Open the
 // descriptor before checking its ownership so a concurrent replacement stays atomic.
-export async function loadChatInventory(config, directory) {
+export const loadChatInventory = (config, directory) =>
+  loadInventoryFile(config, directory, 'chat-inventory.json');
+export const loadExternalInventory = (config, directory) =>
+  loadInventoryFile(config, directory, 'external-chats.json');
+
+async function loadInventoryFile(config, directory, filename) {
   let handle;
   try {
     const dir = await lstat(directory);
     requireValue(dir.isDirectory() && dir.uid === process.getuid() && !(dir.mode & 0o077));
     handle = await open(
-      join(directory, 'chat-inventory.json'),
+      join(directory, filename),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const file = await handle.stat();
@@ -82,7 +105,7 @@ export function inventoryActivityRevision(item, state) {
 }
 
 function withActivity(item, state) {
-  const source = item.inventorySource === 'codex' ? 'Codex' : 'ChatGPT';
+  const source = names[item.inventorySource];
   return {
     ...item,
     text: `${source} · ${state}. Last updated ${item.updatedAt}.`,
@@ -128,13 +151,21 @@ export function orderInventorySlots(slots) {
 }
 
 export function inventorySnapshot(inventory, pinned, registeredThreads, now = Date.now()) {
+  return projectInventory(inventory, pinned, registeredThreads, now, false);
+}
+
+export function externalInventorySnapshot(inventory, pinned, now = Date.now()) {
+  return projectInventory(inventory, pinned, [], now, true);
+}
+
+function projectInventory(inventory, pinned, registeredThreads, now, external) {
   if (!inventory) return { items: [], projects: [], pinnedItems: [], chatgptActivityUnavailable: true };
   const observed = timestamp(inventory.observedAt);
   const fresh = observed <= now + 60000 && now - observed <= freshness;
   requireValue(Array.isArray(inventory.chats) && Array.isArray(inventory.bindings));
   const bindings = new Map();
   for (const entry of inventory.bindings) {
-    const key = sourceKey(entry);
+    const key = sourceKey(entry, external);
     requireValue(!bindings.has(key));
     checkGroup(entry.project);
     if (entry.workstream) checkGroup(entry.workstream);
@@ -147,7 +178,7 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
     items = [],
     pinnedItems = [];
   for (const chat of inventory.chats) {
-    const id = sourceKey(chat);
+    const id = sourceKey(chat, external);
     requireValue(!seen.has(id));
     seen.add(id);
     requireValue(label(chat.title, 1024) && Object.hasOwn(statuses, chat.state));
@@ -162,30 +193,31 @@ export function inventorySnapshot(inventory, pinned, registeredThreads, now = Da
       priority: chat.priority === 'high' ? 'high' : 'regular',
       options: [],
     };
+    // Only the validated destination is projected onto the returned item.
+    if (chat.source === 'claude-desktop') base.sourceUrl = chat.url;
     const item = withActivity(base, fresh ? chat.state : 'stale');
     if (known.has(id)) {
       pinnedItems.push(item);
       continue;
     }
     const binding = bindings.get(id);
+    if (external && chat.nativeWorkstream) {
+      checkGroup(chat.nativeProject);
+      checkGroup(chat.nativeWorkstream);
+    }
     let projectId = groupKey('other'),
       projectName = 'Other chats';
-    if (binding) {
-      const { project, workstream } = binding;
+    const project = binding?.project || chat.nativeProject;
+    if (project) {
+      checkGroup(project);
+      const workstream = binding ? binding.workstream : external && chat.nativeWorkstream;
       projectId = workstream
         ? groupKey('workstream', project.id, workstream.id)
         : pinnedNames.has(project.id)
           ? project.id
           : groupKey('project', project.id);
-      projectName = workstream
-        ? `${project.name} · ${workstream.name}`
-        : pinnedNames.get(projectId) || project.name;
-    } else if (chat.nativeProject) {
-      checkGroup(chat.nativeProject);
-      projectId = pinnedNames.has(chat.nativeProject.id)
-        ? chat.nativeProject.id
-        : groupKey('project', chat.nativeProject.id);
-      projectName = pinnedNames.get(projectId) || chat.nativeProject.name;
+      projectName =
+        pinnedNames.get(projectId) || (workstream ? `${project.name} · ${workstream.name}` : project.name);
     }
     if (!pinnedNames.has(projectId) && (binding || !projects.has(projectId)))
       projects.set(projectId, { id: projectId, name: projectName, inventoryGroup: true });
