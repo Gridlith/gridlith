@@ -52,8 +52,10 @@ let device,
 const clients = new Set();
 const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
+const preferences = openBoardPreferences(config || { scope: 'demo' });
 const session = createSession(source, {
-  preferences: openBoardPreferences(config || { scope: 'demo' }),
+  preferences,
+  restartStore: preferences.restartStore,
   ...(config?.scope === 'project' ? { dispatchDraft: source.dispatchDraft } : {}),
   macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
