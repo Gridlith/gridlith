@@ -124,7 +124,7 @@ def collect(root, now, check_process=live_process):
             continue
         chat = chats.setdefault(sid, {"source": "claude-code", "id": sid, "title": f"Claude session {sid[:8]}"})
         chat["updatedAt"] = max(chat.get("updatedAt", ""), iso(millis / 1000))
-        chat["state"] = {"busy": "working", "idle": "idle", "waiting_for_permission": "attention"}.get(
+        chat["state"] = {"busy": "working", "idle": "idle", "waiting": "attention", "waiting_for_permission": "attention"}.get(
             record.get("status"), "stale")
         if name := label(record.get("name")):
             chat["title"] = name
