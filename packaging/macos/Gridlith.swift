@@ -227,6 +227,19 @@ struct LocalViewerKey {
     }
 }
 
+// A wake during an older metadata read needs a new read before notifying the host.
+struct WakeRefresh {
+    enum Action { case none, collectAgain, notifyHost }
+    private(set) var pending: UUID?
+    mutating func request() { pending = UUID() }
+    mutating func finish(_ ticket: UUID?) -> Action {
+        guard let pending else { return .none }
+        guard pending == ticket else { return .collectAgain }
+        self.pending = nil
+        return .notifyHost
+    }
+}
+
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let status = NSTextField(wrappingLabelWithString: "Starting…")
     let controlHealth = NSTextField(labelWithString: "")
@@ -256,6 +269,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var host: Process?
     var activityTimer: Timer?
     var activityWorker: Process?
+    var wakeRefresh = WakeRefresh()
     var nextStart: (() -> Void)?
     var exiting = false
     var pairingRequests = 0
@@ -265,8 +279,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 
     @objc func refreshAfterWake(_ notification: Notification) {
-        activityTimer?.fire()
-        if let proc = host { sendToHost(["refreshActivity": true], for: proc) }
+        guard let proc = host else { return }
+        if let activityTimer {
+            wakeRefresh.request()
+            activityTimer.fire()
+        } else {
+            sendToHost(["refreshActivity": true], for: proc)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -455,6 +474,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         }
     }
 
+    func finishActivityRefresh(for proc: Process, ticket: UUID?) {
+        guard host === proc, proc.isRunning else { return }
+        switch wakeRefresh.finish(ticket) {
+        case .none: break
+        case .collectAgain: activityTimer?.fire()
+        case .notifyHost: sendToHost(["refreshActivity": true], for: proc)
+        }
+    }
+
     func startActivityRefresh(for host: Process, settings: Settings, resources: URL) {
         let directory = Settings.file.deletingLastPathComponent()
         let scope = ["origin": settings.origin, "companyId": settings.companyId,
@@ -463,8 +491,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
               let scopeJSON = String(data: data, encoding: .utf8) else { return }
         let timer = Timer(timeInterval: 15, repeats: true) { [weak self, weak host] _ in
             guard let self, let host, self.host === host, host.isRunning,
-                  self.activityWorker?.isRunning != true,
-                  FileManager.default.fileExists(atPath: directory.appendingPathComponent("external-chats.json").path) else { return }
+                  self.activityWorker == nil else { return }
+            let ticket = self.wakeRefresh.pending
+            guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("external-chats.json").path) else {
+                self.finishActivityRefresh(for: host, ticket: ticket)
+                return
+            }
             let worker = Process()
             worker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             worker.arguments = ["-B", resources.appendingPathComponent("chat-sources/refresh.py").path,
@@ -472,7 +504,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             worker.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "PYTHONNOUSERSITE": "1"]
             worker.standardOutput = FileHandle.nullDevice
             worker.standardError = FileHandle.nullDevice
-            if (try? worker.run()) != nil { self.activityWorker = worker }
+            worker.terminationHandler = { [weak self, weak host] finished in
+                DispatchQueue.main.async {
+                    guard let self, let host, self.activityWorker === finished else { return }
+                    self.activityWorker = nil
+                    self.finishActivityRefresh(for: host, ticket: ticket)
+                }
+            }
+            self.activityWorker = worker
+            do { try worker.run() }
+            catch {
+                self.activityWorker = nil
+                self.finishActivityRefresh(for: host, ticket: ticket)
+            }
         }
         activityTimer = timer
         RunLoop.main.add(timer, forMode: .common)
@@ -548,6 +592,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             if let input = self.hostInput { self.draftWrites.async { try? input.close() } }
             self.activityTimer?.invalidate()
             self.activityTimer = nil
+            self.wakeRefresh = WakeRefresh()
             if self.activityWorker?.isRunning == true { self.activityWorker?.terminate() }
             self.activityWorker = nil
             self.hostInput = nil

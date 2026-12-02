@@ -63,6 +63,7 @@ export function createSession(
   let notice = 'Loading questions…',
     freshUntil = 0,
     refreshing,
+    queuedWakeRefresh,
     submitting = false;
   const settled = new Set();
   let unresolved = null;
@@ -518,7 +519,15 @@ export function createSession(
       : 'Source unavailable. Check the viewer and connection.';
   }
   async function refresh({ force = false } = {}) {
-    if (refreshing) return refreshing;
+    if (refreshing) {
+      if (!force) return refreshing;
+      // The in-flight read may predate the wake collector's atomic publication.
+      queuedWakeRefresh ??= refreshing.then(() => {
+        queuedWakeRefresh = undefined;
+        return refresh({ force: true });
+      });
+      return queuedWakeRefresh;
+    }
     refreshing = (async () => {
       try {
         const snapshot = source.listSnapshot
