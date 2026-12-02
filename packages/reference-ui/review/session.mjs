@@ -296,6 +296,7 @@ export function createSession(
     restoreProjectView();
   }
   function colorOf(item) {
+    if (item.cachedOnly) return {};
     const color = prefs.item.get(item.id)?.color ?? prefs.project.get(projectOf(item))?.color;
     return color == null ? {} : { color };
   }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { openBoardPreferences } from '../review/board-preferences.mjs';
 import { externalInventorySnapshot, inventorySnapshot } from '../review/chat-inventory.mjs';
 import { reconcileRestartChats } from '../review/restart-chats.mjs';
 import { createSession } from '../review/session.mjs';
@@ -126,8 +127,18 @@ test('prelaunch replay and older history cannot promote a restored row or move i
   const store = memory();
   let snap = inventorySnapshot(inventory([chat], -2000), [], [], now);
   const src = { listSnapshot: async () => snap };
-  await createSession(src, { restartStore: store }).refresh();
-  const session = createSession(src, { restartStore: store, macControl() {} });
+  const preferences = openBoardPreferences();
+  const original = createSession(src, { restartStore: store, preferences });
+  await original.refresh();
+  await original.act({
+    type: 'setColor',
+    target: 'item',
+    id: original.frame().cells[0].id,
+    color: 12,
+    frameKey: original.frame().frameKey,
+  });
+  assert.equal(original.frame().cells[0].color, 12);
+  const session = createSession(src, { restartStore: store, preferences, macControl() {} });
   for (const [state, stamp] of [
     ['working', -2000],
     ['attention', -2000],
@@ -148,6 +159,7 @@ test('prelaunch replay and older history cannot promote a restored row or move i
       ['prs', 'pinned'],
     );
     assert.equal(frame.cells[0].status, 'stale');
+    assert.equal(frame.cells[0].color, undefined);
     assert.equal(frame.rows.find((row) => row.row === frame.cells[0].row).name, 'Project');
     assert.equal(frame.items[0].canFocus, false);
     assert.equal(frame.items[0].canCloseTab, false);
@@ -162,6 +174,7 @@ test('prelaunch replay and older history cannot promote a restored row or move i
   );
   await session.refresh();
   assert.equal(session.frame().cells[0].status, 'blocked');
+  assert.equal(session.frame().cells[0].color, 12);
   assert.equal(session.frame().items[0].canFocus, true);
   assert.equal(session.frame().activeChatCount, 1);
 });
