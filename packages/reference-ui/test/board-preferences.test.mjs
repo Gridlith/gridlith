@@ -43,6 +43,11 @@ test('surface actions color tasks and projects by identity, compact rows, protec
   await act('option', { index: 0 });
   assert.ok(frame().pending);
   await act('dismiss', { target: 'item', id: 'one' });
+  assert.equal(frame().selectedId, 'one');
+  assert.ok(frame().pending);
+  assert.deepEqual(frame().dismissed, []);
+  await act('cancel');
+  await act('dismiss', { target: 'item', id: 'one' });
   assert.equal(frame().selectedId, null);
   assert.equal(frame().pending, null);
   assert.deepEqual(
