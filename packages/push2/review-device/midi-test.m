@@ -24,7 +24,7 @@ static void checkLEDs(void) {
     messages=[NSMutableArray array];
     resetLEDs();
     assert(updateLEDs(nil,captureLED) && messages.count==0);
-    NSMutableDictionary *cell=[@{@"id":@"1",@"column":@0,@"row":@0,@"attention":@"human",@"unread":@YES} mutableCopy];
+    NSMutableDictionary *cell=[@{@"id":@"unsel",@"column":@0,@"row":@0,@"attention":@"human",@"unread":@YES} mutableCopy];
     NSMutableDictionary *frame=[@{@"cells":@[cell],@"selectedId":@"1",@"canNext":@YES,
         @"items":@[@{@"id":@"1",@"options":@[@{@"id":@"x"}],@"canDocs":@YES,@"canFocus":@NO}],
         @"banks":@2,@"bank":@0,@"pages":@3,@"page":@2} mutableCopy];
@@ -66,7 +66,7 @@ static void checkRunningCell(void) {
     resetLEDs();
     NSMutableDictionary *active=[@{@"id":@"a",@"row":@0,@"column":@0,@"status":@"running"} mutableCopy];
     NSDictionary *attention=@{@"id":@"b",@"row":@0,@"column":@1,@"status":@"running",@"attention":@"human"};
-    NSMutableDictionary *frame=[@{@"items":@[],@"selectedId":@"a",@"cells":@[active,attention]} mutableCopy];
+    NSMutableDictionary *frame=[@{@"items":@[],@"cells":@[active,attention]} mutableCopy];
     [messages removeAllObjects];
     NSDictionary *unread=@{@"id":@"c",@"row":@0,@"column":@2,@"attention":@"human",@"unread":@YES,@"priority":@"high"};
     frame[@"cells"]=@[active,attention,unread];
@@ -90,8 +90,23 @@ static void checkRunningCell(void) {
     active[@"status"]=@"stale";
     [messages removeAllObjects];
     assert(updateLEDs(frame,captureLED) && [messages.lastObject isEqual:message(0x90,92,124)]);
+    frame[@"selectedId"]=@"a";
+    for (NSString *status in @[@"running",@"blocked",@"idle",@"review",@"stale"]) {
+        active[@"status"]=status;
+        active[@"attention"]=@"none";
+        assert(padLight(frame,92)==SelectedCyan);
+        active[@"attention"]=@"human"; active[@"unread"]=@YES;
+        assert(padLight(frame,92)==SelectedCyan);
+    }
+    assert(updateLEDs(frame,captureLED) && !animationRunning);
+    assert([messages.lastObject isEqual:message(0x90,92,SelectedCyan)]);
+    [frame removeObjectForKey:@"selectedId"];
+    assert(updateLEDs(frame,captureLED) && animationRunning);
+    assert([messages containsObject:message(0x9f,92,127)]);
+    frame[@"selectedId"]=@"a";
     active[@"status"]=@"running"; active[@"completing"]=@YES; active[@"completionPhase"]=@0;
-    assert(updateLEDs(frame,captureLED) && [messages.lastObject isEqual:message(0x90,92,23)]);
+    [messages removeAllObjects];
+    assert(updateLEDs(frame,captureLED) && [messages containsObject:message(0x90,92,23)] && !animationRunning);
 }
 
 static void checkCompletedCell(void) {

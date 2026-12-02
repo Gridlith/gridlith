@@ -72,6 +72,12 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)[frame[@"page"] integerValue]+1, (long)MAX(1,[frame[@"pages"] integerValue])];
     NSMutableArray *position = [NSMutableArray array];
     BOOL unavailable = [frame[@"chatgptActivityUnavailable"] boolValue];
+    NSString *status=stringField(item[@"status"]);
+    if (status.length) {
+        [position addObject:[status isEqual:@"running"] ? @"Working" : status.capitalizedString];
+        if ([item[@"attention"] isEqual:@"human"])
+            [position addObject:[item[@"priority"] isEqual:@"high"] ? @"High priority request" : @"Regular request"];
+    }
     if (viewLabel.length) {
         [position addObject:[NSString stringWithFormat:@"%ld active",(long)[frame[@"activeChatCount"] integerValue]]];
         if (unavailable) [position addObject:@"ChatGPT activity unavailable"];

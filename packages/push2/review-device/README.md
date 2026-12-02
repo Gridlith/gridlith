@@ -23,7 +23,9 @@ In the Mac Session matrix, **Close tab** sits beside **Focus source**. Both cont
 
 When the source confirms that an open task has completed, its pad stops accepting selections and flashes purple three times. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
-Working pads use the controller’s native blue pulse between black and palette slot 125 over 48 MIDI clocks (two seconds at 60 bpm). Idle chats stay green and stale observations use neutral gray. Attention overrides working blue. Confirmed completion takes precedence over both.
+The selected pad stays solid cyan (palette slot 46, measured RGB 128/243/255). The display header keeps its task status and request priority visible. Selecting another task restores the previous pad’s current status color. Only confirmed completion overrides cyan.
+
+Unselected working pads use the controller’s native blue pulse between black and palette slot 125 over 48 MIDI clocks (two seconds at 60 bpm). Idle chats stay green and stale observations use neutral gray. Attention overrides working blue. Confirmed completion takes precedence over both.
 
 Unread requests blink pure red (slot 127) once per second for high priority and once every two seconds for regular priority. Once viewed, both priorities remain steadily lit. The tested palette has no matching red near 85% brightness, so both use full red. Gridlith preserves the shared palette. Changed pads receive a base color on channel 0 and, when animated, a target on zero-based channel 10 (pulse), 14 or 15 (blink). While animations run the helper sends 24 MIDI clocks per second on the owned User port. Refreshing an unchanged frame sends no pad notes. See the [Ableton LED animation protocol](https://github.com/Ableton/push-interface/blob/main/doc/AbletonPush2MIDIDisplayInterface.asc#led-animation).
 

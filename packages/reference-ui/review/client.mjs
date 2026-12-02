@@ -196,7 +196,13 @@ function render(frame) {
     }
     if (item.deliveryStatus) detail.append(node('p', item.deliveryStatus));
     if (pending && !state.draft) body.append(`\nSelected answer: ${pending.label}`);
-    detail.append(node('small', item.project), body);
+    const cell = cells.find((c) => c.id === item.id);
+    const status = item.status || cell?.status;
+    const metadata = [item.project];
+    if (status) metadata.push(`Status: ${status === 'running' ? 'working' : status}`);
+    if ((item.attention || cell?.attention) === 'human')
+      metadata.push(`${(item.priority || cell?.priority) === 'high' ? 'High' : 'Regular'} priority request`);
+    detail.append(node('small', metadata.join(' · ')), body);
     body.scrollTop = state.scroll * parseFloat(getComputedStyle(body).lineHeight);
     const nav = node('aside', '');
     nav.append(

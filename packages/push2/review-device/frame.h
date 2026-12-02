@@ -5,7 +5,7 @@
 NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll);
 NSDictionary *actionFor(NSDictionary *frame, NSInteger maxScroll, uint8_t status, uint8_t key, uint8_t value);
 // High byte selects the zero-based firmware animation channel. Low byte selects the palette slot.
-enum { RunningBlue = 0xA00 | 125 };
+enum { SelectedCyan = 46, RunningBlue = 0xA00 | 125 };
 enum { HighBlink = 0xE00, RegularBlink = 0xF00 };
 uint8_t buttonColor(NSDictionary *frame, uint8_t cc);
 uint16_t padLight(NSDictionary *frame, uint8_t note);
