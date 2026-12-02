@@ -12,6 +12,12 @@ To switch back, clear the checkbox and choose **Open Paperclip project**. Gridli
 
 To remove the app, quit Gridlith and move it from Applications to Trash. For a complete reset, remove its Gridlith project settings from the user's Application Support folder, any private key files in `~/.gridlith-viewer-keys/`, and the matching `dev.gridlith.operator.paperclip` items in Keychain Access. Revoke an unused viewer key at its source.
 
+## My PRs
+
+Open the project-wide review board with the GitHub CLI (`gh`) installed and signed in on this Mac. **My PRs** appears immediately below the primary review project. It includes open pull requests you authored, including drafts, across repositories visible to your GitHub account. On either surface, select a pad to inspect the pull request and its target branch. **Focus** opens the pull request.
+
+Work that needs you moves to the left. Red means a failing check, unresolved Bugbot finding, requested change or merge conflict. Amber means finish a draft or request review. Green means approved and ready to merge. Steady blue means another reviewer is next. Breathing blue means checks are running. Gray means the source could not verify the current state. The selected pad uses the usual cyan highlight. Confirmed closure or merge uses the purple completion flash.
+
 ## Upgrade an existing PR queue importer
 
 On the Mac and user account running the PR queue poll, run this after installing the new package. If Gridlith is installed under your home directory, use `"$HOME/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py"` as the script path.
