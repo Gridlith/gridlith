@@ -178,3 +178,51 @@ test('prelaunch replay and older history cannot promote a restored row or move i
   assert.equal(session.frame().items[0].canFocus, true);
   assert.equal(session.frame().activeChatCount, 1);
 });
+
+test('a live chat keeps its verified destination when activity goes stale within the same session', async () => {
+  const store = memory();
+  let snap = inventorySnapshot(inventory([chat]), [], [], now);
+  const source = { listSnapshot: async () => snap };
+  const options = { restartStore: store, macControl() {} };
+  let session = createSession(source, options);
+  for (const restarted of [false, true]) {
+    if (restarted) {
+      session = createSession(source, options);
+      assert.equal(session.frame().items[0].canFocus, false);
+      snap = inventorySnapshot(inventory([chat], 1000), [], [], now + 1000);
+    }
+    await session.refresh();
+    snap = inventorySnapshot(inventory([{ ...chat, state: 'stale' }], 2000), [], [], now + 2000);
+    await session.refresh();
+    assert.equal(session.frame().cells[0].status, 'stale');
+    assert.equal(session.frame().items[0].canFocus, true);
+    assert.equal(session.frame().items[0].canCloseTab, true);
+    snap = { items: [] };
+    await session.refresh();
+    assert.equal(session.frame().items[0].canFocus, false);
+    assert.equal(session.frame().items[0].canCloseTab, false);
+  }
+});
+
+test('offline empty board persists a view toggle and retries its source on navigation', async () => {
+  const store = memory();
+  let reads = 0;
+  let online = false;
+  const session = createSession(
+    {
+      async listSnapshot() {
+        reads++;
+        if (!online) throw Error('offline');
+        return inventorySnapshot(inventory([chat]), [], [], now);
+      },
+    },
+    { restartStore: store },
+  );
+  await session.act({ type: 'toggleChatView', frameKey: session.frame().frameKey });
+  assert.equal(store.read().activeChatsOnly, false);
+  assert.equal(reads, 1);
+  online = true;
+  await session.act({ type: 'pad', row: 0, column: 0, frameKey: session.frame().frameKey }, true);
+  assert.equal(reads, 2);
+  assert.equal(session.frame().cells[0].status, 'running');
+});

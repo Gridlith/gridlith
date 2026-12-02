@@ -79,6 +79,14 @@ export function reconcileRestartChats(snapshot, prior, launch) {
   const stored = [...rows.values()];
   for (const restored of restoreRows(stored)) {
     const item = present.get(restored.id);
+    if (!item) {
+      present.set(restored.id, restored);
+      continue;
+    }
+    if (!launch?.ids.has(item.id) || launch.verified.has(item.id)) {
+      present.set(item.id, { ...item, open: true });
+      continue;
+    }
     const verified = Object.entries(item?.chatEvidence || {}).some(([channel, signal]) => {
       const last = rows.get(key(restored.id, channel));
       return (
@@ -89,7 +97,8 @@ export function reconcileRestartChats(snapshot, prior, launch) {
         Date.parse(signal.observedAt) >= Date.parse(last.observedAt)
       );
     });
-    if (!verified) present.set(restored.id, restored);
+    if (verified) launch.verified.add(item.id);
+    else present.set(restored.id, restored);
   }
   return { items: [...present.values()], stored };
 }

@@ -22,7 +22,11 @@ export function createSession(
 ) {
   const initial = restartStore?.read();
   let restartItems = initial?.items || [];
-  const restartBoundary = { time: Date.now(), ids: new Set(restartItems.map((row) => row.id)) };
+  const restartBoundary = {
+    time: Date.now(),
+    ids: new Set(restartItems.map((row) => row.id)),
+    verified: new Set(),
+  };
   const restored = restoreRows(restartItems);
   let draftTarget, heldFrame, draft;
   let slots = restored,
@@ -685,10 +689,11 @@ export function createSession(
       'scroll',
       'attention',
     ].includes(event.type);
-    if (
-      Date.now() >= freshUntil &&
-      !(restartStore && localViewAction && slots.every((item) => item.cachedOnly))
-    ) {
+    const needsRefresh = Date.now() >= freshUntil;
+    const offlineToggle = restartStore && event.type === 'toggleChatView';
+    const cachedNavigation =
+      restartStore && localViewAction && slots.length > 0 && slots.every((item) => item.cachedOnly);
+    if (needsRefresh && !offlineToggle && !cachedNavigation) {
       await refresh();
       return;
     }
@@ -761,6 +766,7 @@ export function createSession(
         restoreProjectView();
         if (selected()) followSelection();
         else bank = page = 0;
+        if (needsRefresh && !slots.length) await refresh();
         break;
       case 'attention':
         attentionOnly = !attentionOnly;
