@@ -44,7 +44,9 @@ export function restoreRows(rows) {
   }
   return [...items.values()].map(staleChat);
 }
-export function reconcileRestartChats(snapshot, prior) {
+export function reconcileRestartChats(snapshot, prior, launch) {
+  // A recently written file may still describe the previous process's view.
+  const afterLaunch = (id, observedAt) => !launch?.ids.has(id) || Date.parse(observedAt) > launch.time;
   const rows = new Map(prior.map((row) => [key(row.id, row.evidence), row]));
   const present = new Map(snapshot.items.map((item) => [item.id, item]));
   for (const [k, row] of rows) {
@@ -56,8 +58,9 @@ export function reconcileRestartChats(snapshot, prior) {
     const signal = current?.chatEvidence?.[row.evidence];
     const complete = snapshot.completeChatSources?.[row.inventorySource]?.[row.evidence];
     if (
-      (signal?.open === false && Date.parse(signal.observedAt) >= Date.parse(row.observedAt)) ||
-      (!signal && Date.parse(complete) >= Date.parse(row.observedAt))
+      afterLaunch(row.id, signal?.observedAt ?? complete) &&
+      ((signal?.open === false && Date.parse(signal.observedAt) >= Date.parse(row.observedAt)) ||
+        (!signal && Date.parse(complete) >= Date.parse(row.observedAt)))
     )
       rows.delete(k);
   }
@@ -67,6 +70,7 @@ export function reconcileRestartChats(snapshot, prior) {
       const k = key(item.id, evidence);
       if (
         signal.open === true &&
+        afterLaunch(item.id, signal.observedAt) &&
         (!rows.has(k) || Date.parse(signal.observedAt) >= Date.parse(rows.get(k).observedAt))
       )
         rows.set(k, metadata(item, evidence, signal.observedAt));
@@ -75,12 +79,17 @@ export function reconcileRestartChats(snapshot, prior) {
   const stored = [...rows.values()];
   for (const restored of restoreRows(stored)) {
     const item = present.get(restored.id);
-    if (!item) present.set(restored.id, restored);
-    else if (item.status === 'stale' || (!item.open && item.status === 'idle')) {
-      // Another source may still attest this chat is open even if the current
-      // source only knows about its history.
-      present.set(item.id, { ...item, open: true });
-    }
+    const verified = Object.entries(item?.chatEvidence || {}).some(([channel, signal]) => {
+      const last = rows.get(key(restored.id, channel));
+      return (
+        signal.open === true &&
+        signal.verified !== false &&
+        afterLaunch(restored.id, signal.observedAt) &&
+        last &&
+        Date.parse(signal.observedAt) >= Date.parse(last.observedAt)
+      );
+    });
+    if (!verified) present.set(restored.id, restored);
   }
   return { items: [...present.values()], stored };
 }

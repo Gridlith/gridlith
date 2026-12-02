@@ -22,6 +22,7 @@ export function createSession(
 ) {
   const initial = restartStore?.read();
   let restartItems = initial?.items || [];
+  const restartBoundary = { time: Date.now(), ids: new Set(restartItems.map((row) => row.id)) };
   const restored = restoreRows(restartItems);
   let draftTarget, heldFrame, draft;
   let slots = restored,
@@ -518,7 +519,7 @@ export function createSession(
         const snapshot = source.listSnapshot
           ? await source.listSnapshot({ force })
           : { items: await source.list() };
-        const recovery = restartStore ? reconcileRestartChats(snapshot, restartItems) : null;
+        const recovery = restartStore ? reconcileRestartChats(snapshot, restartItems, restartBoundary) : null;
         const latest = recovery?.items || snapshot.items;
         const followed = layout().cells.some((c) => c.id === selectedId);
         let recoveryMessage;

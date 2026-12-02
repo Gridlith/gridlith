@@ -251,7 +251,7 @@ export function createPortfolio(
     for (const list of ['items', 'pinnedItems']) {
       for (const item of native[list]) {
         const original = indexed.get(item.id);
-        const nativeEvidence = { observedAt: lastOpen.observedAt, open: true };
+        const nativeEvidence = { observedAt: lastOpen.observedAt, open: true, verified: !!current };
         if (original) {
           original.open = true;
           original.nativeOpen = true;

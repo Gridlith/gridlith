@@ -121,3 +121,43 @@ test('a fresh unrelated source cannot retire the last open record of an unobserv
   );
   assert.equal(reconcileRestartChats(partial, stored).stored.length, 1);
 });
+
+test('prelaunch replay and older history cannot promote a restored row or move it to another project', async () => {
+  const store = memory();
+  let snap = inventorySnapshot(inventory([chat], -2000), [], [], now);
+  const src = { listSnapshot: async () => snap };
+  await createSession(src, { restartStore: store }).refresh();
+  const session = createSession(src, { restartStore: store, macControl() {} });
+  for (const [state, stamp] of [
+    ['working', -2000],
+    ['attention', -2000],
+    ['idle', -3000],
+    ['stale', -3000],
+  ]) {
+    snap = inventorySnapshot(
+      inventory([{ ...chat, state, nativeProject: { id: 'elsewhere', name: 'Another project' } }], stamp),
+      [],
+      [],
+      now,
+    );
+    snap.projects.unshift({ id: 'pinned', name: 'Pinned' });
+    await session.refresh();
+    const frame = session.frame();
+    assert.equal(frame.cells[0].status, 'stale');
+    assert.equal(frame.rows.find((row) => row.row === frame.cells[0].row).name, 'Project');
+    assert.equal(frame.items[0].canFocus, false);
+    assert.equal(frame.items[0].canCloseTab, false);
+    assert.equal(frame.activeChatCount, 0);
+  }
+  const current = Date.now() + 100;
+  snap = inventorySnapshot(
+    { ...inventory([{ ...chat, state: 'attention' }]), observedAt: new Date(current).toISOString() },
+    [],
+    [],
+    current,
+  );
+  await session.refresh();
+  assert.equal(session.frame().cells[0].status, 'blocked');
+  assert.equal(session.frame().items[0].canFocus, true);
+  assert.equal(session.frame().activeChatCount, 1);
+});

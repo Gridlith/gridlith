@@ -215,6 +215,7 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
       chatEvidence: {
         [evidence]: {
           observedAt,
+          verified: fresh,
           open:
             Date.parse(observedAt) > now + 60000 ? null : wasOpen ? true : wasClosed && fresh ? false : null,
         },
