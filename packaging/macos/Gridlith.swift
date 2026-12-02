@@ -254,6 +254,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let draftWrites = DispatchQueue(label: "dev.gridlith.operator.draft-writes")
     var hostInput: FileHandle?
     var host: Process?
+    var activityTimer: Timer?
+    var activityWorker: Process?
     var nextStart: (() -> Void)?
     var exiting = false
     var pairingRequests = 0
@@ -262,7 +264,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         NSButton(title: title, target: self, action: action)
     }
 
+    @objc func refreshAfterWake(_ notification: Notification) {
+        activityTimer?.fire()
+        if let proc = host { sendToHost(["refreshActivity": true], for: proc) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshAfterWake(_:)),
+                                                         name: NSWorkspace.didWakeNotification, object: nil)
         updateControlHealth()
         window.title = "Gridlith"
         window.isReleasedWhenClosed = false
@@ -446,6 +455,30 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         }
     }
 
+    func startActivityRefresh(for host: Process, settings: Settings, resources: URL) {
+        let directory = Settings.file.deletingLastPathComponent()
+        let scope = ["origin": settings.origin, "companyId": settings.companyId,
+                     "projectId": settings.projectId, "userId": settings.userId]
+        guard let data = try? JSONEncoder().encode(scope),
+              let scopeJSON = String(data: data, encoding: .utf8) else { return }
+        let timer = Timer(timeInterval: 15, repeats: true) { [weak self, weak host] _ in
+            guard let self, let host, self.host === host, host.isRunning,
+                  self.activityWorker?.isRunning != true,
+                  FileManager.default.fileExists(atPath: directory.appendingPathComponent("external-chats.json").path) else { return }
+            let worker = Process()
+            worker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            worker.arguments = ["-B", resources.appendingPathComponent("chat-sources/refresh.py").path,
+                                "--directory", directory.path, "--scope-json", scopeJSON]
+            worker.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "PYTHONNOUSERSITE": "1"]
+            worker.standardOutput = FileHandle.nullDevice
+            worker.standardError = FileHandle.nullDevice
+            if (try? worker.run()) != nil { self.activityWorker = worker }
+        }
+        activityTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        timer.fire()
+    }
+
     func sendToHost(_ object: [String:Any], for proc: Process) {
         guard host === proc, proc.isRunning, let input = hostInput,
               let data = try? JSONSerialization.data(withJSONObject: object) else { return }
@@ -513,6 +546,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             self.chatWindow.reset()
             self.replyComposer.reset()
             if let input = self.hostInput { self.draftWrites.async { try? input.close() } }
+            self.activityTimer?.invalidate()
+            self.activityTimer = nil
+            if self.activityWorker?.isRunning == true { self.activityWorker?.terminate() }
+            self.activityWorker = nil
             self.hostInput = nil
             self.host = nil
             self.updateDevice(state: nil, message: "")
@@ -526,6 +563,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         host = proc
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         hostInput = input.fileHandleForWriting
+        if let settings, settings.scope == "project" {
+            startActivityRefresh(for: proc, settings: settings, resources: resources)
+        }
         let feedback: (String) -> Void = { [weak self, weak proc] message in
             guard let self, let proc, self.host === proc, proc.isRunning else { return }
             self.status.stringValue = message
