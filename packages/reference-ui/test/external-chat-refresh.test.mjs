@@ -68,7 +68,7 @@ test('poll updates only enrolled sources and verified sessions, preserving evide
   assert.equal(newlyOpen.open, true);
   assert.equal(newlyOpen.state, 'idle');
   assert.equal(newlyOpen.title, 'Claude session 10000000');
-  assert.equal(refreshed.chats.find((c) => c.source === 'claude-code' && c.id === id).open, undefined);
+  assert.equal(refreshed.chats.find((c) => c.source === 'claude-code' && c.id === id).open, false);
   assert.deepEqual(
     refreshed.chats.find((c) => c.source === 'claude-desktop'),
     desktop,

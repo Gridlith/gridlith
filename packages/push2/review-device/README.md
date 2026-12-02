@@ -29,7 +29,7 @@ In the Mac Session matrix, **Close tab** sits beside **Focus source**. Both cont
 
 When the source confirms that an open task has completed, its pad stops accepting selections and flashes purple three times. The host times the pulses and retires the cell. Palette slot 23 measured RGB 151/43/255 on the test unit.
 
-The selected pad stays solid cyan (palette slot 46, measured RGB 128/243/255). The display header shows the last successful board refresh, task status and request priority. For a selected chat, the detail shows the source activity status and the time of its last observation. Selecting another task restores the previous pad’s current status color. Only confirmed completion overrides cyan.
+The selected pad stays solid cyan (palette slot 46, measured RGB 128/243/255). The display header shows the last successful board refresh, task status and request priority. For a selected chat, the detail shows the source activity status and the time of its last observation. Selecting another task restores the previous pad’s current status color. After a source outage or Mac wake, the matrix restores the selected task if it is still visible and clears any earlier answer preview. Only confirmed completion overrides cyan.
 
 Unselected working pads use the controller’s native blue pulse between black and palette slot 125 over 48 MIDI clocks (two seconds at 60 bpm). Without a custom color, idle chats stay green and stale observations use neutral gray. Attention overrides working blue. Confirmed completion takes precedence over both.
 

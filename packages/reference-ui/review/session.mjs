@@ -40,7 +40,8 @@ export function createSession(
     lastRefreshAt = null,
     sourceObservations = {},
     chatgptActivityUnavailable = true;
-  let loaded = false;
+  let loaded = false,
+    resumeId = null;
   const choosePad = 'Choose a pad to inspect its task.';
   let notice = 'Loading questions…',
     freshUntil = 0,
@@ -484,10 +485,13 @@ export function createSession(
         { ...observation, status: 'unavailable' },
       ]),
     );
-    loaded = false;
+    if (selectedId) resumeId = selectedId;
     activeChatCount = 0;
     chatgptActivityUnavailable = true;
-    select(null);
+    if (!selected()) select(null);
+    // Every action preview expires, even if its read-only pad survives the outage.
+    discardDraft();
+    resetQuestion();
     receipt = null;
     freshUntil = 0;
     notice = unresolved
@@ -602,10 +606,13 @@ export function createSession(
           })
           .concat([...available.values()]);
         restoreProjectView();
-        if (!loaded) select(records.find((item) => !hidden(item) && inChatView(item))?.id || null);
-        else if (selectedId && (!current || hidden(current) || !inChatView(current))) select(null);
+        const selectable = (item) => !hidden(item) && inChatView(item);
+        if (resumeId) select(records.find((item) => item.id === resumeId && selectable(item))?.id || null);
+        else if (!loaded) select(records.find(selectable)?.id || null);
+        else if (selectedId && (!current || !selectable(current))) select(null);
         else if (identity(selected()) !== before) resetQuestion();
-        if (followed) followSelection();
+        if (followed || resumeId) followSelection();
+        resumeId = null;
         animate();
         loaded = true;
         lastRefreshAt = new Date().toISOString();

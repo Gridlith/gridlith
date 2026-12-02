@@ -743,3 +743,38 @@ test('old confirmed work is visible without live animation and per-source freshn
   assert.equal(session.frame().sourceObservations['claude-code'].status, 'stale');
   assert.equal(session.frame().sourceObservations['grok-bot'].status, 'available');
 });
+
+test('freshness expiry preserves selected chat across wake until an explicit closure', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+  let rows = [chat(1), chat(2)].map((c) => ({ ...c, source: 'claude-code', state: 'working', open: true }));
+  const session = createSession(
+    {
+      listSnapshot: async () =>
+        externalInventorySnapshot(
+          { ...inventory(rows), observedAt: new Date(Date.now()).toISOString() },
+          [],
+          Date.now(),
+        ),
+    },
+    {},
+  );
+  await session.refresh();
+  const second = session.frame().cells[1];
+  await session.act({
+    type: 'pad',
+    row: second.row,
+    column: second.column,
+    frameKey: session.frame().frameKey,
+  });
+  assert.equal(session.frame().selectedId, second.id);
+  t.mock.timers.tick(30001);
+  assert.equal(session.frame().selectedId, second.id);
+  assert.equal(session.frame().cells.find((c) => c.id === second.id).status, 'stale');
+  await session.refresh();
+  assert.equal(session.frame().selectedId, second.id);
+  rows = rows.map((c) => (c.id === rows[1].id ? { ...c, open: false, state: 'stale' } : c));
+  await session.refresh();
+  await session.refresh();
+  assert.equal(session.frame().selectedId, null);
+  assert.ok(!session.frame().cells.some((c) => c.id === second.id));
+});
