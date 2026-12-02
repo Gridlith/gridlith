@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryActivityRevision, inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
-import { reconcileQueue } from './queue.mjs';
+import { authoredPrTarget, reconcileQueue } from './queue.mjs';
 import { reconcileRestartChats, restoreRows } from './restart-chats.mjs';
 
 export function createSession(
@@ -86,10 +86,16 @@ export function createSession(
       : undefined;
   const focusTarget = (item) => {
     if (item?.cachedOnly) return undefined;
+    if (item?.sourceKind === 'github-authored-pr') return authoredPrTarget(item);
     if (item?.sourceKind === 'chat-inventory') return macControl ? inventoryChatUrl(item) : undefined;
     return directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl;
   };
-  const draftTargetUrl = (item) => (directThread(item) ? threadUrl(item) : item?.primaryUrl);
+  const draftTargetUrl = (item) =>
+    item?.sourceKind === 'github-authored-pr'
+      ? undefined
+      : directThread(item)
+        ? threadUrl(item)
+        : item?.primaryUrl;
   const canCloseTab = (item) => !!macControl && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
@@ -382,6 +388,7 @@ export function createSession(
             column,
             id: item.id,
             ...colorOf(item),
+            ...(item.prState && { prState: item.prState }),
             ...(item.completing && {
               completing: true,
               completionId: item.completionId,
@@ -416,6 +423,7 @@ export function createSession(
         attention: needsAttention(item) ? 'human' : 'none',
         priority: item.blocking === true || item.priority === 'high' ? 'high' : 'regular',
         unread: needsAttention(item) && !viewed.has(viewKey(item)),
+        ...(item.prState && { prState: item.prState }),
         canFocus: !!focusTarget(item),
         canCloseTab: canCloseTab(item),
         canRecord: !!macControl && !!draftTargetUrl(item),

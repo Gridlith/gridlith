@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
+import { createAuthoredPrSource } from './authored-prs.mjs';
 import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryChatUrl } from './chat-inventory.mjs';
 import { createCodexActivityObserver } from './codex-activity.mjs';
@@ -15,6 +16,7 @@ import { createCodexThreadSource, openOwner } from './codex-thread.mjs';
 import { createDemo } from './demo.mjs';
 import { desktopCatalog } from './desktop-catalog.mjs';
 import { createPortfolio, portfolioStore } from './portfolio.mjs';
+import { authoredPrTarget } from './queue.mjs';
 import { createSession } from './session.mjs';
 import { openViewedItems } from './viewed.mjs';
 
@@ -30,11 +32,13 @@ async function createProject(settings) {
   });
   return Object.assign(src, { dispatchDraft: createDraftDispatcher(src, settings) });
 }
+const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const portfolio =
   config?.scope === 'project' && typeof process.getuid === 'function'
     ? createPortfolio(config, {
         store: portfolioStore(config, undefined, desktopCatalog(openOwner)),
         createProject,
+        authoredPrSource: nativeControls ? createAuthoredPrSource() : undefined,
         createThread: createCodexThreadSource,
         observeCodex: createCodexActivityObserver(),
         readOpenCodex: createCodexOpenCatalog(),
@@ -50,7 +54,6 @@ let device,
   ticketExpiry,
   credentials = new Map();
 const clients = new Set();
-const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
 const preferences = openBoardPreferences(config || { scope: 'demo' });
 const session = createSession(source, {
@@ -63,6 +66,12 @@ const session = createSession(source, {
   openLink: async (item, kind) => {
     const raw = kind === 'docs' ? item.docsUrl : item.primaryUrl || item.sourceUrl;
     if (!raw || !config) return;
+    if (item.sourceKind === 'github-authored-pr') {
+      const target = authoredPrTarget(item);
+      if (nativeControls && raw === target && ['focus', 'closeTab'].includes(kind))
+        sendMac(kind === 'focus' ? { focusUrl: target } : { closeFocusUrl: target });
+      return;
+    }
     const url = new URL(raw);
     if (url.username || url.password) return;
     if (item.sourceKind === 'chat-inventory' || item.sourceKind === 'codex-thread') {
