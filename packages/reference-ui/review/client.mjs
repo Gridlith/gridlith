@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { attachCustomization, customizationEntry, setBaseColor } from './customization-client.mjs';
 import { refreshLabel, sourceLabel } from './observation-labels.mjs';
 import { showRowManager } from './portfolio-client.mjs';
 
@@ -85,12 +86,14 @@ function renderComposer(frame, item) {
   }
   editor.oninput = () => renderComposer(frame, item);
 }
+const customization = attachCustomization(() => state, send);
 function render(frame) {
   const key = JSON.stringify(frame);
   if (key === lastRender) return;
   const focused = document.activeElement?.dataset.action;
   state = frame;
   showRowManager(frame.canManageRows);
+  customization.update(frame);
   lastRender = key;
   const { cells, items, pending, receipt } = state;
   $('connection').textContent = state.handsfreeStatus || state.notice;
@@ -99,6 +102,9 @@ function render(frame) {
   controls.replaceChildren(
     button('Attention only', { type: 'attention' }, false, state.attentionOnly),
     button('Next question', { type: 'next' }, state.canNext === false),
+  );
+  controls.append(
+    button('Undo', { type: 'undo' }, !state.canUndo || state.submitting || !!state.pending || !!state.draft),
   );
   if (typeof state.activeChatsOnly === 'boolean') {
     const view = button(
@@ -161,6 +167,9 @@ function render(frame) {
         pad.setAttribute('aria-label', `${item.title}, ${label}`);
       }
       if (!pad.hasAttribute('aria-label')) pad.setAttribute('aria-label', `${item.title}, ${cell.status}`);
+      if (cell.attention !== 'human' && !['running', 'blocked', 'failed', 'done'].includes(cell.status))
+        setBaseColor(pad, cell.color);
+      customization.bind(pad, 'item', cell.id, item.title);
       grid.append(pad);
     }
     const project = state.rows?.find((project) => project.row === row);
@@ -174,6 +183,8 @@ function render(frame) {
       scene.className = 'project-row';
       scene.title = `Focus project · ${project.name}`;
       scene.setAttribute('aria-label', scene.title);
+      setBaseColor(scene, project.color);
+      customization.bind(scene, 'project', project.id, project.name);
       grid.append(scene);
     } else grid.append(node('span', ''));
   }
@@ -220,6 +231,18 @@ function render(frame) {
       ),
       button('Open document', { type: 'docs' }, !item.canDocs),
     );
+    if (customizationEntry(state, 'item', item.id)) {
+      nav.append(
+        button(
+          'Dismiss',
+          { type: 'dismiss', target: 'item', id: item.id },
+          state.submitting || !!state.pending || !!state.draft,
+        ),
+        customization.trigger('Cell color', 'item', item.id, item.title),
+      );
+      const row = cell && state.rows.find((r) => r.row === cell.row);
+      if (row) nav.append(customization.trigger('Row options', 'project', row.id, row.name));
+    }
     detail.append(nav);
     if (item.options.length && !state.draft) {
       const choices = node('aside', '');
@@ -265,6 +288,7 @@ stream.onmessage = (event) => render(JSON.parse(event.data));
 stream.onerror = () => {
   lastRender = undefined;
   $('connection').textContent = 'Disconnected. Reopen Session matrix from the Gridlith app.';
+  customization.disconnect();
   $('composer').hidden = true;
   $('controls').replaceChildren();
   $('directions').replaceChildren();

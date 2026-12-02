@@ -10,6 +10,8 @@
   <p id="connection" role="status">Connecting…</p>
   <small id="refresh-time"></small>
   <nav aria-label="Matrix controls" id="controls"></nav>
+  <details id="dismissed-panel" hidden><summary>Show dismissed</summary><ul id="dismissed-list"></ul></details>
+  <dialog id="color-picker" aria-labelledby="color-title"><h2 id="color-title">Choose a color</h2><fieldset id="color-ring" aria-label="Pad color palette"></fieldset><button type="button" id="reset-color">Default color</button><button type="button" id="dismiss-target">Dismiss</button><button type="button" id="cancel-color">Cancel</button></dialog>
   <details id="row-manager" hidden>
     <summary>Manage rows</summary>
     <label>Paperclip project <select id="row-project"></select></label>
@@ -44,7 +46,7 @@
           <li><i data-swatch="review"></i>In review</li>
           <li><i data-swatch="other"></i>Other task</li>
         </ul>
-        <p>Each row is a project. Tasks move left as completed work leaves the row. Unread questions blink. High priority blinks twice as fast. Opened questions stay solid.</p>
+        <p>Shift-click a pad or its row button to choose a color. Each row is a project. Tasks move left as completed work leaves the row. Unread questions blink. High priority blinks twice as fast. Opened questions stay solid.</p>
       </section>
       <section aria-label="Selected task" id="detail"></section>
       <section id="composer" hidden aria-label="Draft message">

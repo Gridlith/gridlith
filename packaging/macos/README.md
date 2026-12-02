@@ -71,3 +71,9 @@ The desktop inventory reader uses an owner-only `chat-inventory.json` beside the
 The collector attempts a complete refresh at five-minute intervals while the controller runs. The desktop connector must be available to the app server owning the enrolled chat. An unavailable connector leaves the last complete inventory in place. After 15 minutes without a new observation, affected pads turn gray. Current-account activity from a reachable Codex app server can refresh individual Codex pads independently. Imported chats support Focus and Close. Enrolled chat destinations retain their separate reply controls.
 
 On wake, the launcher finishes a fresh local activity collection before asking the matrix to read again. A collection already running before sleep completes first. The matrix still refreshes its other sources when local collection is unavailable.
+
+### Local pad and row preferences
+
+Hold Shift and press a pad or scene button to open the color wheel. On the web, Shift-click the pad or row, or use **Cell color** and **Row options** in the selected task. A cell override takes priority over its row color. Task signals and the cyan selection remain visible. Resetting the cell color restores the row default.
+
+Tap the upper-right **Dismiss** button to hide the selected task. Hold it and press a scene button to hide that project, including future tasks in the project. In answer and message confirmation contexts the same upper-right button confirms the reviewed choice. On the web, use **Dismiss** on the selected task or **Dismiss row** under Row options. Dismissal changes the local board. **Undo** reverses the last change and **Show dismissed** can restore a specific entry.

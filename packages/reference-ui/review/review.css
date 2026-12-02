@@ -359,3 +359,47 @@ main {
   align-self: center;
   color: #c2cbd5;
 }
+
+#grid button[data-base-color]:not([aria-pressed="true"]):not([data-attention]),
+#grid button.project-row[data-base-color],
+#color-ring button {
+  background: var(--base-color);
+  color: var(--base-ink);
+}
+#color-picker {
+  max-width: min(26rem, 90vw);
+  border: 1px solid #586371;
+  background: #212731;
+  border-radius: 0.6rem;
+  color: #f1f4f9;
+}
+#color-picker::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+#color-ring {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+  gap: 0.2rem;
+  aspect-ratio: 1;
+  margin-bottom: 0.8rem;
+}
+#color-ring button {
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #777;
+}
+#dismissed-list {
+  max-height: 16rem;
+  overflow: auto;
+}
+#dismissed-list li {
+  margin: 0.3rem 0;
+}
+
+#color-ring button[aria-pressed="true"]::after {
+  content: "✓";
+  font-weight: 700;
+}

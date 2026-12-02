@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { createReviewSource } from '../../paperclip/review.mjs';
 import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-delivery.mjs';
+import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryChatUrl } from './chat-inventory.mjs';
 import { createCodexActivityObserver } from './codex-activity.mjs';
 import { createCodexOpenCatalog } from './codex-open-catalog.mjs';
@@ -52,6 +53,7 @@ const clients = new Set();
 const nativeControls = process.env.GRIDLITH_MAC_CONTROLS === '1';
 const sendMac = (command) => console.log(JSON.stringify(command));
 const session = createSession(source, {
+  preferences: openBoardPreferences(config || { scope: 'demo' }),
   ...(config?.scope === 'project' ? { dispatchDraft: source.dispatchDraft } : {}),
   macControl: nativeControls ? sendMac : undefined,
   ...(config ? openViewedItems(config) : {}),
@@ -204,6 +206,8 @@ const files = new Map([
   ['/observation-labels.mjs', ['observation-labels.mjs', 'text/javascript']],
   ['/portfolio-client.mjs', ['portfolio-client.mjs', 'text/javascript']],
   ['/?manageRows=1', ['index.html', 'text/html']],
+  ['/customization-client.mjs', ['customization-client.mjs', 'text/javascript']],
+  ['/pad-palette.mjs', ['pad-palette.mjs', 'text/javascript']],
   ['/client.mjs', ['client.mjs', 'text/javascript']],
   ['/review.css', ['review.css', 'text/css']],
 ]);

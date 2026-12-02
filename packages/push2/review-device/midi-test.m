@@ -157,9 +157,87 @@ static void checkCompletedCell(void) {
     assert([messages containsObject:message(0xb0,42,0)] && [messages containsObject:message(0xb0,40,0)]);
 }
 
+// Drive press/release pairs against the same immutable frames used by the display.
+static NSDictionary *gesture(GridGestures *input,NSDictionary *frame,uint8_t status,uint8_t key,uint8_t value) {
+    NSDictionary *action=nil;
+    assert([input consume:frame status:status key:key value:value action:&action]);
+    return action;
+}
+
+static void checkCustomization(void) {
+    GridGestures *input=[GridGestures new];
+    NSMutableDictionary *cell=[@{@"row":@0,@"column":@0,@"id":@"task",@"color":@0,@"status":@"idle"} mutableCopy];
+    NSDictionary *row=@{@"id":@"project",@"name":@"Project",@"row":@0,@"color":@1};
+    NSMutableDictionary *frame=[@{@"frameKey":@"first",@"items":@[@{@"id":@"task",@"title":@"A task",@"options":@[]}],
+        @"cells":@[cell],@"rows":@[row],@"dismissed":@[],@"canUndo":@YES,@"scroll":@0,@"optionPage":@0} mutableCopy];
+    assert(validFrame(frame) && padLight(frame,92)==1 && buttonColor(frame,43)==25);
+    cell[@"status"]=@"running"; assert(padLight(frame,92)==RunningBlue);
+    cell[@"attention"]=@"human"; assert(padLight(frame,92)==127);
+    frame[@"selectedId"]=@"task"; assert(padLight(frame,92)==SelectedCyan);
+    NSInteger maxScroll=0;
+    for (int project=0;project<2;project++) {
+        // A physical Shift press can arrive while a repaint has temporarily blanked the frame.
+        gesture(input,nil,0xb0,ShiftCC,127);
+        gesture(input,frame,project ? 0xb0 : 0x90,project ? 43 : 92,127);
+        gesture(input,frame,0xb0,ShiftCC,0);
+        NSDictionary *picked=[input presentation:frame];
+        assert(picked[@"deviceOverlay"] && renderFrame(picked,&maxScroll).length==FrameBytes && !maxScroll);
+        NSMutableSet *slots=[NSMutableSet set];
+        for (int n=36;n<=99;n++) if (padLight(picked,n)) [slots addObject:@(padLight(picked,n))];
+        assert(slots.count==28 && ![slots containsObject:@(SelectedCyan)] && ![slots containsObject:@23]);
+        assert(padLight(picked,92)==1 && padLight(picked,99)==40 && padLight(picked,43)==15 && padLight(picked,36)==22);
+        assert(!gesture(input,picked,0x90,82,127) && input.overlay);
+        NSDictionary *a=gesture(input,picked,0x90,99,40);
+        assert([a[@"type"] isEqual:@"setColor"] && [a[@"color"] isEqual:@7] &&
+               [a[@"target"] isEqual:project ? @"project" : @"item"] && [a[@"id"] isEqual:project ? @"project" : @"task"]);
+        assert(!input.overlay && !gesture(input,picked,0x90,99,127));
+    }
+    gesture(input,frame,0xb0,ShiftCC,127);
+    gesture(input,frame,0xb0,43,127);
+    NSDictionary *picked=[input presentation:frame];
+    assert([gesture(input,picked,0xb0,108,127)[@"color"] isEqual:NSNull.null]);
+    gesture(input,frame,0xb0,ShiftCC,0);
+    gesture(input,frame,0xb0,DismissCC,127);
+    assert([gesture(input,frame,0xb0,DismissCC,0)[@"target"] isEqual:@"item"]);
+    gesture(input,frame,0xb0,DismissCC,127);
+    NSDictionary *release=gesture(input,nil,0xb0,DismissCC,0);
+    assert([release[@"frameKey"] isEqual:frame[@"frameKey"]] && [release[@"id"] isEqual:@"task"]);
+    NSDictionary *duplicate=nil;
+    [input consume:frame status:0xb0 key:DismissCC value:0 action:&duplicate];
+    assert(!duplicate);
+    gesture(input,frame,0xb0,DismissCC,127);
+    assert([gesture(input,frame,0xb0,43,127)[@"id"] isEqual:@"project"]);
+    assert(!gesture(input,frame,0xb0,DismissCC,0));
+    gesture(input,frame,0xb0,DismissCC,127);
+    frame[@"frameKey"]=@"updated";
+    assert(!gesture(input,frame,0xb0,DismissCC,0));
+    gesture(input,frame,0xb0,DismissCC,127);
+    assert(!gesture(input,nil,0xb0,43,127) && !gesture(input,frame,0xb0,DismissCC,0));
+    assert([gesture(input,frame,0xb0,UndoCC,127)[@"type"] isEqual:@"undo"]);
+    NSMutableArray *hidden=[NSMutableArray array];
+    for (int n=0;n<5;n++)
+        [hidden addObject:@{@"target":n==4 ? @"project" : @"item",@"id":@(n).stringValue,@"label":@"Hidden entry"}];
+    frame[@"dismissed"]=hidden;
+    gesture(input,frame,0xb0,DismissedCC,127);
+    NSDictionary *list=[input presentation:frame];
+    assert(!padLight(list,92) && buttonColor(list,63) && !buttonColor(list,62) && !buttonColor(list,24));
+    gesture(input,list,0xb0,63,127);
+    list=[input presentation:frame];
+    assert(renderFrame(list,&maxScroll).length==FrameBytes && buttonColor(list,62) && !buttonColor(list,63));
+    NSDictionary *restored=gesture(input,list,0xb0,20,127);
+    assert([restored[@"type"] isEqual:@"restore"] && [restored[@"target"] isEqual:@"project"] && [restored[@"id"] isEqual:@"4"]);
+    frame[@"pending"]=@{@"nonce":@"review"};
+    NSDictionary *a=nil;
+    assert(![input consume:frame status:0xb0 key:DismissCC value:127 action:&a]);
+    assert([actionFor(frame,0,0xb0,DismissCC,127)[@"type"] isEqual:@"confirm"]);
+    frame[@"pending"]=NSNull.null; cell[@"color"]=@28;
+    assert(!validFrame(frame));
+}
+
 int main(void) {
     @autoreleasepool {
-        guard=[NSObject new];
+        guard=[NSObject new]; gestures=[GridGestures new];
+        checkCustomization();
         checkLEDs();
         checkRunningCell();
         checkCompletedCell();
