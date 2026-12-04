@@ -126,6 +126,44 @@ test('search omissions, partial access and outages cannot manufacture a completi
   assert.deepEqual(new Set(snap.completedIds), new Set(['github-pr:node-1', 'github-pr:node-2']));
   assert.equal(snap.items.length, 0);
 });
+test('a mid-refresh rate limit preserves verified statuses and marks only unverified pads stale', async () => {
+  const nodes = [pr(1), pr(2), pr(3)];
+  let limited = false;
+  let calls = 0;
+  let clock = 0;
+  const src = createAuthoredPrSource({
+    now: () => clock,
+    graphql: async (query) => {
+      calls++;
+      if (query.includes('query Viewer')) return { viewer: { login: 'sample' } };
+      if (query.includes('query Discover'))
+        return { search: { ...connection(nodes), issueCount: nodes.length } };
+      if (query.includes('query Details')) return { nodes };
+      if (limited && query.includes('query Threads'))
+        throw Object.assign(Error('Rate limited'), { limited: true });
+      throw Error('Unexpected fixture query');
+    },
+  });
+  await src.listSnapshot();
+  nodes[0].commits = checks('FAILURE');
+  nodes[1].reviewThreads = { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'next' } };
+  limited = true;
+  const snap = await src.listSnapshot({ force: true });
+  assert.equal(snap.unavailable, true);
+  assert.deepEqual(
+    snap.items.map((item) => item.prState),
+    ['action', 'stale', 'stale'],
+  );
+  assert.equal(snap.items[0].id, 'github-pr:node-1');
+  assert.equal(snap.items[0].needsAttention, true);
+  const callsBeforeRetry = calls;
+  assert.equal(await src.listSnapshot({ force: true }), snap);
+  assert.equal(calls, callsBeforeRetry);
+  clock += 300000;
+  nodes[1].reviewThreads = connection([]);
+  assert.equal((await src.listSnapshot()).unavailable, false);
+});
+
 test('a switched GitHub account never inherits prior account rows', async () => {
   const { src, state } = fixture([pr(1)]);
   await src.listSnapshot();
