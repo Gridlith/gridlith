@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -29,6 +30,16 @@ function searchFor(threadId, requestId) {
     searches.set(key, { turns: new Map() });
   }
   return searches.get(key);
+}
+const wordingHash = (text) => createHash('sha256').update(text).digest('hex');
+function exactInput(input, receipt) {
+  return (
+    Array.isArray(input) &&
+    input.length === 1 &&
+    input[0]?.type === 'text' &&
+    typeof input[0].text === 'string' &&
+    wordingHash(input[0].text) === receipt.wordingHash
+  );
 }
 function displayReply(text) {
   const bytes = Buffer.from(text);
@@ -111,7 +122,7 @@ async function scanTurnHistory(rpc, threadId, receipt, search) {
         if (!item) continue;
         last = item.id;
         if (item.type === 'userMessage') {
-          if (item.clientId === receipt.requestId) {
+          if (item.clientId === receipt.requestId && exactInput(item.content, receipt)) {
             scan.matched = true;
             scan.eligible = true;
           } else if (scan.matched) scan.eligible = false;
@@ -150,11 +161,20 @@ async function resumeQueued(ctx, receipt) {
   const q = await rpc('thread/queue/list', { threadId, limit: 2 });
   const item = q.data?.find((entry) => entry.clientUserMessageId === receipt.requestId && uuid(entry.id));
   if (!item) return;
+  if (!exactInput(item.input, receipt)) {
+    await ctx.concordRoute.settle({ requestId: receipt.requestId, status: 'unknown' });
+    return { requestId: receipt.requestId, status: 'unknown' };
+  }
   if (q.data.length === 1 && !q.nextCursor) {
     const thread = await threadInfo(rpc, threadId);
     if (await idleWithoutWriter(thread, threadId, observeRollout, writerClosed)) {
       const latest = await rpc('thread/queue/list', { threadId, limit: 2 });
-      if (latest.data?.length !== 1 || latest.data[0].id !== item.id || latest.nextCursor)
+      if (
+        latest.data?.length !== 1 ||
+        latest.data[0].id !== item.id ||
+        !exactInput(latest.data[0].input, receipt) ||
+        latest.nextCursor
+      )
         return { requestId: receipt.requestId, status: 'queued' };
       const resumed = await rpc('thread/resume', { threadId, excludeTurns: true });
       if (resumed.thread?.id !== threadId) throw Error('Native resume unavailable.');
@@ -183,7 +203,7 @@ export async function advanceCodexWake({
   observeRollout,
   writerClosed = closedRollout,
 }) {
-  const ctx = { rpc, threadId, threadInfo, ownedDelivery, observeRollout, writerClosed };
+  const ctx = { rpc, threadId, threadInfo, ownedDelivery, observeRollout, writerClosed, concordRoute };
   const receipt = await concordRoute.latest();
   if (!receipt || receipt.status === 'replied') return receipt;
   if (!uuid(receipt.requestId)) return receipt;
@@ -251,9 +271,10 @@ export async function advanceCodexWake({
       submission.input[0].text !== text
     )
       throw Error('Native queue acknowledgement unavailable.');
-    const queued = await resumeQueued(ctx, { requestId });
+    const identity = { requestId, wordingHash: wordingHash(text) };
+    const queued = await resumeQueued(ctx, identity);
     if (queued) return queued;
-    const evidence = await submittedTurn(rpc, threadId, { requestId });
+    const evidence = await submittedTurn(rpc, threadId, identity);
     if (evidence) {
       await concordRoute.settle(evidence);
       return evidence;

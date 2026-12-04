@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { advanceCodexWake } from '../review/codex-wake.mjs';
 
@@ -40,7 +40,10 @@ function fixture() {
     observeRollout: async () => ({ activity: state.external }),
     writerClosed: async () => !state.writerHeld,
     concordRoute: {
-      latest: async () => state.receipt,
+      latest: async () => ({
+        ...state.receipt,
+        wordingHash: createHash('sha256').update(text).digest('hex'),
+      }),
       claim: async () => {
         if (state.claims++) return null;
         state.receipt = { requestId, status: 'unknown' };
@@ -55,7 +58,14 @@ function fixture() {
       if (method === 'thread/turns/list')
         return { data: state.items.length ? [{ id: turnId, status: 'completed' }] : [] };
       if (method === 'thread/items/list')
-        return { data: state.items.toReversed().map((item) => ({ item, turnId })) };
+        return {
+          data: state.items
+            .toReversed()
+            .map((item) => ({
+              item: { ...(item.type === 'userMessage' && { content: [{ type: 'text', text }] }), ...item },
+              turnId,
+            })),
+        };
       if (method === 'thread/queue/list') return { data: state.queue };
       if (method === 'thread/queue/add') {
         assert.deepEqual(p.input, [{ type: 'text', text, text_elements: [] }]);
@@ -141,7 +151,12 @@ test('a known old turn advances through long histories and marks oversized UTF-8
   const { advance, ctx, state, requestId, turnId } = fixture();
   state.receipt = { requestId, turnId, status: 'accepted' };
   const rows = Array.from({ length: 380 }, () => ({ id: randomUUID(), type: 'commandExecution' }));
-  rows[140] = { id: randomUUID(), type: 'userMessage', clientId: requestId };
+  rows[140] = {
+    id: randomUUID(),
+    type: 'userMessage',
+    clientId: requestId,
+    content: [{ type: 'text', text: ' exact wording\n' }],
+  };
   rows.push({ id: randomUUID(), type: 'agentMessage', phase: 'final_answer', text: '🌳'.repeat(30000) });
   let pages = 0,
     maximum = 0;
@@ -169,4 +184,19 @@ test('a known old turn advances through long histories and marks oversized UTF-8
   assert.ok(Buffer.byteLength(r.replyText) < 98304);
   assert.match(r.replyText, /Gridlith excerpt: first 90 KiB/);
   assert.ok(!r.replyText.includes('�'));
+});
+test('a later native edit under the original client ID cannot wake or answer for the confirmed wording', async () => {
+  const { advance, state, requestId } = fixture();
+  state.external = 'working';
+  await advance();
+  state.queue[0].input[0].text = 'Different wording';
+  state.external = 'idle';
+  assert.equal((await advance()).status, 'unknown');
+  assert.equal(state.calls.filter(([m]) => m === 'thread/resume').length, 0);
+  state.queue = [];
+  state.items = [
+    { type: 'agentMessage', phase: 'final_answer', text: 'Different answer' },
+    { type: 'userMessage', clientId: requestId, content: [{ type: 'text', text: 'Different wording' }] },
+  ];
+  assert.equal((await advance()).status, 'unknown');
 });
