@@ -139,6 +139,7 @@ export function createSession(
   const threadMessages = {
     queued: 'Queued for thread',
     accepted: 'Delivered to thread',
+    replied: 'Thread replied',
     unknown: 'Thread delivery unverified. Check the conversation before sending another message.',
   };
   function threadReceipt(item) {
@@ -146,12 +147,14 @@ export function createSession(
     if (
       directThread(item) &&
       typeof receipt?.requestId === 'string' &&
-      Object.hasOwn(threadMessages, receipt.status)
+      Object.hasOwn(threadMessages, receipt.status) &&
+      (receipt.status !== 'replied' || (typeof receipt.replyText === 'string' && receipt.replyText.trim()))
     )
       return {
         requestId: receipt.requestId,
         status: receipt.status,
         message: threadMessages[receipt.status],
+        ...(receipt.status === 'replied' && { replyText: receipt.replyText }),
       };
   }
   function reconcileThreadReceipt(item) {
@@ -159,19 +162,35 @@ export function createSession(
     if (!receipt) return;
     const key = deliveryKey(item);
     const local = deliveryStatus.get(key);
-    if (local && (local.requestId !== receipt.requestId || local.status === 'sent')) return;
+    if (local && local.requestId !== receipt.requestId) return;
+    if (local?.status === 'replied') {
+      if (draft?.id === item.id && draft.status === 'replied' && draft.replyRevision !== item.revision)
+        draft = undefined;
+      return;
+    }
+    if (local?.status === 'sent' && receipt.status !== 'replied') return;
     const status = receipt.status === 'accepted' ? 'sent' : receipt.status;
     if (local?.status === 'unknown' && status === 'queued') return;
     // A staged edit or a newer intent can coexist with an earlier provider receipt.
     if (local) deliveryStatus.set(key, { ...local, status, message: receipt.message });
     if (draft?.id === item.id && draft.url === deliveryUrl(item) && draft.requestId === receipt.requestId) {
-      draft = { ...draft, status };
+      if (status === 'replied') scroll = 0;
+      draft = { ...draft, status, replyText: receipt.replyText, replyRevision: item.revision };
       delivered.set(draftKey(draft), status);
     }
   }
   const draftKey = (value) =>
     createHash('sha256')
-      .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
+      .update(
+        JSON.stringify([
+          value.id,
+          value.url,
+          value.mode,
+          value.destination,
+          value.text,
+          value.mode === 'thread' ? value.revision : null,
+        ]),
+      )
       .digest('hex');
   function cancelRecording(clearDraft = false) {
     if (draftTarget)
@@ -298,11 +317,13 @@ export function createSession(
     }
   }
   function updateThread(observation) {
-    const prior = records.find((item) => item.id === observation.id && item.sourceKind === 'claude-thread');
+    const prior = records.find((item) => item.id === observation.id && directThread(item));
     if (
       !prior ||
-      !claudeIdentityUrl(prior) ||
-      claudeIdentityUrl(observation) !== claudeIdentityUrl(prior) ||
+      !deliveryUrl(prior) ||
+      prior.sourceKind !== observation.sourceKind ||
+      prior.threadId !== observation.threadId ||
+      deliveryUrl(observation) !== deliveryUrl(prior) ||
       observation.threadDestination !== prior.threadDestination
     )
       return;
@@ -451,7 +472,7 @@ export function createSession(
       .map((item) => ({
         id: item.id,
         title: item.title,
-        text: item.text,
+        text: draft?.id === item.id && draft.status === 'replied' ? draft.replyText : item.text,
         revision: item.revision,
         options: item.options,
         ...colorOf(item),
@@ -507,11 +528,14 @@ export function createSession(
             : 'No tasks match this view.'
           : notice,
       receipt,
-      draft: draft && {
-        ...draft,
-        canConfirm: !submitting && draft.canConfirm,
-        canChangeMode: canChangeDraftMode(),
-      },
+      draft:
+        draft && draft.status !== 'replied'
+          ? {
+              ...draft,
+              canConfirm: !submitting && draft.canConfirm,
+              canChangeMode: canChangeDraftMode(),
+            }
+          : undefined,
       bank,
       page,
       attentionOnly,
@@ -803,7 +827,9 @@ export function createSession(
         const length =
           (item ? item.title.length + 2 + item.text.length : 0) +
           (pending ? pending.label.length + 18 : 0) +
-          (draft ? draft.url.length + draft.destination.length + draft.text.length + 128 : 0);
+          (draft
+            ? draft.url.length + draft.destination.length + (draft.replyText || draft.text).length + 128
+            : 0);
         scroll = Math.max(0, Math.min(length, scroll + delta));
         break;
       }
@@ -883,7 +909,7 @@ export function createSession(
         if (!draftTargetUrl(item) || typeof event.text !== 'string' || Buffer.byteLength(event.text) > 12288)
           return;
         cancelRecording();
-        if (['sent', 'queued', 'unknown'].includes(draft?.status)) draft = undefined;
+        if (['sent', 'queued', 'unknown', 'replied'].includes(draft?.status)) draft = undefined;
         if (!draft) scroll = 0;
         editDraft(item, event.text);
         break;
@@ -911,7 +937,7 @@ export function createSession(
         if (!physical || !macControl || !draftTargetUrl(item) || event.pressed !== true || heldFrame) return;
         pending = null;
         scroll = 0;
-        if (['sent', 'queued', 'unknown'].includes(draft?.status)) draft = undefined;
+        if (['sent', 'queued', 'unknown', 'replied'].includes(draft?.status)) draft = undefined;
         draftTarget ??= { id: item.id, url: draftTargetUrl(item), key: randomUUID() };
         heldFrame = event.frameKey;
         macControl({ record: { ...draftTarget, pressed: true } });

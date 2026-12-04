@@ -238,6 +238,7 @@ export function createPortfolio(
     createProject,
     createThread,
     createClaudeSession,
+    createConcordRoute,
     onThreadChange,
     authoredPrSource,
     observeCodex,
@@ -347,31 +348,59 @@ export function createPortfolio(
       throw error;
     }
   }
-  let claudeBinding;
-  function bindClaude(enrollment) {
-    const key = JSON.stringify(enrollment);
-    if (claudeBinding?.key === key) return claudeBinding;
-    const binding = { key, revision: 0 };
-    const id = `claude-code:${enrollment.sessionId}`;
-    binding.source = createClaudeSession(enrollment, {
-      async onStatusChange() {
-        const revision = ++binding.revision;
-        try {
-          const snapshot = await binding.source.listSnapshot();
-          const item = snapshot.items.find(
-            (item) =>
-              item.id === id && item.sourceKind === 'claude-thread' && item.threadId === enrollment.sessionId,
-          );
-          if (!item || revision !== binding.revision || claudeBinding !== binding) return;
-          binding.latest = item;
-          if (routes.get(id) === binding.source) onThreadChange?.(item);
-        } catch {
-          /* The next ordinary refresh can recover the observation. */
-        }
+  // Snapshot requests can finish out of order. Publish only successful reads and
+  // return the freshest completed read to both the periodic list and notifications.
+  function orderedSource(source) {
+    let next = 0,
+      published = 0,
+      latest;
+    return {
+      ...source,
+      get latestSnapshot() {
+        return latest;
       },
-    });
-    claudeBinding = binding;
-    return binding;
+      async listSnapshot() {
+        const generation = ++next;
+        const snapshot = await source.listSnapshot();
+        if (generation > published) {
+          published = generation;
+          latest = snapshot;
+        }
+        return latest;
+      },
+    };
+  }
+  const bindings = new Map();
+  function bindSession(kind, registration, project) {
+    const isCodex = kind === 'codex';
+    const sessionId = isCodex ? registration.threadId : registration.sessionId;
+    const id = `${isCodex ? 'codex' : 'claude-code'}:${sessionId}`;
+    const scope = JSON.stringify([...keys.map((key) => config[key]), project]);
+    const key = JSON.stringify([registration, scope]);
+    const prior = bindings.get(kind);
+    if (prior?.key === key) return prior.source;
+    const binding = { key };
+    const factory = isCodex ? createThread : createClaudeSession;
+    binding.source = orderedSource(
+      factory(registration, {
+        ...(isCodex && { readHandoff: store.readHandoff, pilotThreadId: sessionId }),
+        concordRoute: createConcordRoute?.({ kind, sessionId, scope }),
+        async onStatusChange() {
+          try {
+            const snapshot = await binding.source.listSnapshot();
+            const item = snapshot.items.find(
+              (item) => item.id === id && item.sourceKind === `${kind}-thread` && item.threadId === sessionId,
+            );
+            if (!item || bindings.get(kind) !== binding) return;
+            if (routes.get(id) === binding.source) onThreadChange?.(item);
+          } catch {
+            /* The next ordinary refresh can recover the observation. */
+          }
+        },
+      }),
+    );
+    bindings.set(kind, binding);
+    return binding.source;
   }
   let authoredRead;
   const authoredRow = { id: 'github:authored', title: 'My PRs', readOnly: true };
@@ -412,15 +441,16 @@ export function createPortfolio(
         id,
         title: /\p{Cc}/u.test(thread.title) ? 'Chat' : thread.title,
         get: () =>
-          createThread(thread, { readHandoff: store.readHandoff, pilotThreadId: pilot?.codex.threadId }),
+          pilot?.codex.threadId === thread.threadId
+            ? bindSession('codex', thread, pilot.projectId)
+            : createThread(thread, { readHandoff: store.readHandoff }),
       });
     }
-    if (!pilot) claudeBinding = undefined;
-    const beforeClaude = claudeBinding?.revision;
+    if (!pilot) bindings.clear();
     if (pilot)
       entries.push({
         id: `claude-project:${pilot.claude.sessionId}`,
-        get: () => bindClaude(pilot.claude).source,
+        get: () => bindSession('claude', pilot.claude, pilot.projectId),
       });
     const results = await Promise.all(
       entries.map(async (e) => {
@@ -519,12 +549,8 @@ export function createPortfolio(
       for (let i = 0; i < items.length; i++) {
         let item = items[i];
         if (!ids.has(item.id)) continue;
-        if (
-          item.sourceKind === 'claude-thread' &&
-          claudeBinding?.revision !== beforeClaude &&
-          claudeBinding?.latest?.id === item.id
-        )
-          item = claudeBinding.latest;
+        const kind = item.sourceKind === 'codex-thread' ? 'codex' : 'claude';
+        item = bindings.get(kind)?.source.latestSnapshot?.items.find((chat) => chat.id === item.id) || item;
         items[i] = { ...item, projectId: shared.id, projectName: shared.name };
       }
     }
