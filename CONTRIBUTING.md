@@ -12,7 +12,7 @@ Use the repository’s pinned toolchain and lockfile. Pin new dependencies to ex
 
 ## Sign off and sign commits
 
-Use your own GitHub noreply address for Git author and committer identity. Sign off every commit with `git commit -s` to certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). The `Signed-off-by` trailer must match the commit author’s name and email. A squash merge made on GitHub takes the author name from the GitHub profile, so for those commits the trailer must match the author’s email. Maintainers must also cryptographically sign commits with a registered SSH or GPG signing key. To do both, use `git commit -S -s`.
+Use your own GitHub noreply address for Git author and committer identity. Sign off every commit with `git commit -s` to certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). The `Signed-off-by` trailer must match the commit author’s name and email. A squash merge made on GitHub takes the author name from the GitHub profile, so for those signed commits the trailer must match the author’s email. Maintainers must also cryptographically sign commits with a registered SSH or GPG signing key. To do both, use `git commit -S -s`.
 
 Write commit messages and pull request descriptions without AI attribution. This includes AI co-author trailers and generated-by footers. Each contributor remains responsible for their work and its provenance.
 
