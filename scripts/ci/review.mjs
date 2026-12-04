@@ -27,16 +27,27 @@ export function checkCommits(commits) {
     const metadata = git(
       'show',
       '-s',
-      '--format=%an%x00%ae%x00%ce%x00%(trailers:key=Signed-off-by,valueonly)',
+      '--format=%an%x00%ae%x00%cn%x00%ce%x00%P%x00%(trailers:key=Signed-off-by,valueonly)',
       id,
     );
-    const [author, email, committer, trailers] = metadata.split('\0');
+    const [author, email, committerName, committer, parents, trailers] = metadata.split('\0');
     // GitHub uses its own noreply committer on web-created squash commits.
     // Signature verification is independent of this identity and DCO check.
     if (!noreply.test(email) || !(noreply.test(committer) || committer === 'noreply@github.com')) {
       throw new ReviewError(`Commit ${id}: expected GitHub noreply author and committer addresses.`);
     }
-    if (!trailers.trimEnd().split('\n').includes(`${author} <${email}>`)) {
+    const signoffs = trailers.trimEnd().split('\n');
+    // A web squash takes the author name from the GitHub profile, which can
+    // differ from the name in the squashed commits' trailers. Only for a signed,
+    // single-parent commit by GitHub's own committer identity, accept a trailer
+    // with the author's noreply address. The address must still be the author's.
+    const squashSignoff =
+      committerName === 'GitHub' &&
+      committer === 'noreply@github.com' &&
+      parents.trim().split(' ').length === 1 &&
+      /^gpgsig /m.test(git('cat-file', 'commit', id).split('\n\n')[0]) &&
+      signoffs.some((line) => line.endsWith(` <${email}>`));
+    if (!signoffs.includes(`${author} <${email}>`) && !squashSignoff) {
       throw new ReviewError(`Commit ${id}: expected a DCO trailer matching the author.`);
     }
   }

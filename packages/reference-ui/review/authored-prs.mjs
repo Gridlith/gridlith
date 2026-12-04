@@ -43,9 +43,11 @@ function classify(pr, review, finding) {
   if (pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY')
     return ['action', 'Resolve merge conflicts'];
   if (pr.mergeStateStatus === 'BEHIND') return ['action', 'Update branch'];
-  if (pr.mergeStateStatus === 'UNSTABLE') return ['action', 'Inspect check results'];
+  // GitHub reports UNSTABLE while checks are still running, not only after one fails.
+  const checksRunning = ['EXPECTED', 'PENDING'].includes(checks);
+  if (pr.mergeStateStatus === 'UNSTABLE' && !checksRunning) return ['action', 'Inspect check results'];
   if (pr.isDraft) return ['draft', 'Finish draft'];
-  if (['EXPECTED', 'PENDING'].includes(checks)) return ['running', 'Waiting for checks'];
+  if (checksRunning) return ['running', 'Waiting for checks'];
   if (pr.mergeable === 'UNKNOWN' || pr.mergeStateStatus === 'UNKNOWN')
     return ['running', 'GitHub is checking mergeability'];
   if (checks && checks !== 'SUCCESS') return ['stale', 'Check status unverified'];
