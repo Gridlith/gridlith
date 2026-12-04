@@ -89,6 +89,18 @@ test('DCO checks the root, the proposed range and matching trailers', (t) => {
   assert.equal(run(['commits', fourth, fifth]).status, 1);
 });
 
+test('DCO requires the author name on a signed GitHub root commit', (t) => {
+  const { signedCommit, run } = fixture(t);
+  const root = signedCommit(signedOff, 'first file', {
+    GIT_AUTHOR_NAME: 'Profile Name',
+    GIT_COMMITTER_NAME: 'GitHub',
+    GIT_COMMITTER_EMAIL: 'noreply@github.com',
+  });
+  const result = run(['commits', zero, root]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /expected a DCO trailer matching the author/);
+});
+
 test('DCO accepts a GitHub squash whose profile name differs from the trailer', (t) => {
   const { commit, signedCommit, run } = fixture(t);
   const first = commit(signedOff, 'one');

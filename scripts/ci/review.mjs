@@ -44,7 +44,7 @@ export function checkCommits(commits) {
     const squashSignoff =
       committerName === 'GitHub' &&
       committer === 'noreply@github.com' &&
-      parents.trim().split(' ').length === 1 &&
+      sha.test(parents) &&
       /^gpgsig /m.test(git('cat-file', 'commit', id).split('\n\n')[0]) &&
       signoffs.some((line) => line.endsWith(` <${email}>`));
     if (!signoffs.includes(`${author} <${email}>`) && !squashSignoff) {
