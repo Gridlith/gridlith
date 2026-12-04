@@ -64,6 +64,12 @@ Use **Manage rows…** in the Gridlith menu or Settings to open the row picker f
 
 On a thread pad, **Focus** opens that exact conversation in the Codex desktop app. Hold **Record** to dictate or enter a message in Session matrix. **Reply to thread** shows the conversation destination and exact wording. Press the upper-right **Confirm** to submit. **Queued for thread** means the reply is waiting for delivery. **Delivered to thread** appears after the thread connection acknowledges it.
 
+### Reply to the two enrolled pilot sessions
+
+On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Return to that pad to see its receipt and the next response. A queued or unverified receipt calls for checking delivery before retrying.
+
+Use an already registered Codex thread and a dedicated local Claude Code pilot conversation. The Claude session runs in its own private working directory with tools disabled. The Mac must be awake and signed in to the local clients. Focus on an enrolled Codex pad uses its native window; Claude replies go to the enrolled session through the local CLI. Imported conversations outside this enrollment retain their existing board behavior.
+
 ### Grouped desktop chats
 
 The local portfolio can load a complete, owner-only desktop chat inventory. Each unarchived chat has a stable pad. An explicit project or workstream binding takes precedence over its native project. Unassigned conversations share **Other chats**. The real PR project and any enrolled reply-enabled chats keep their rows. Running work uses the Push’s native two-second blue pulse. The web matrix uses a three-second blue sine wave. Idle chats are green, attention is red and stale observations are gray. The web view respects reduced-motion settings.
