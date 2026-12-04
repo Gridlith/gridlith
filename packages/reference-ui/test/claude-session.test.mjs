@@ -185,3 +185,50 @@ console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,sessi
   assert.ok(!obs.envKeys.some((k) => k.includes('TOKEN') || k.includes('KEY')));
   await assert.rejects(startClaude(home, enrollment.sessionId, 'wrong session').result, /unverified/);
 });
+
+test('snapshot observes a send started during its pending transcript read and retries a failed terminal write', async (t) => {
+  const { home, enrollment, turn } = await fixture(t);
+  let hold,
+    finish,
+    broken = false;
+  const opts = {
+    home,
+    platform: 'darwin',
+    journalPath() {
+      if (broken) throw Error('temporary');
+      return join(home, 'ledger.sqlite');
+    },
+    start() {
+      return {
+        pid: process.pid,
+        result: new Promise((resolve) => {
+          finish = resolve;
+        }),
+      };
+    },
+    observe: async () => turn,
+  };
+  const source = createClaudeSessionSource(enrollment, opts);
+  const slow = createClaudeSessionSource(enrollment, {
+    ...opts,
+    observe: () =>
+      new Promise((resolve) => {
+        hold = resolve;
+      }),
+  });
+  const item = (await source.listSnapshot()).items[0];
+  const pending = slow.listSnapshot();
+  const intent = { mode: 'thread', item, requestId: randomUUID(), text: 'Example' };
+  await source.dispatchDraft(intent);
+  hold(turn);
+  assert.equal((await pending).items[0].status, 'running');
+  broken = true;
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  broken = false;
+  const restored = (await source.listSnapshot()).items[0];
+  assert.equal(restored.deliveryReceipt.status, 'accepted');
+  assert.equal((await source.dispatchDraft({ ...intent, requestId: randomUUID() })).status, 'queued');
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+});

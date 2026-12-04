@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pilotCwd, readTurn, startClaude, uuid } from './claude-session-cli.mjs';
 
 const active = new Set();
+const pendingReceipts = new Map();
 const refusal = () =>
   Object.assign(Error('Review the enrolled Claude session and exact wording again.'), {
     code: 'DRAFT_NOT_SENT',
@@ -100,7 +101,20 @@ export function createClaudeSessionSource(
     projectId = `claude-project:${sessionId}`;
   const url = `claude-code://sessions/${sessionId}`,
     destination = `${title} · Claude Code session ${sessionId}`;
-  const journal = (action) => withJournal(journalPath(home), action);
+  const scope = JSON.stringify([home, sessionId]);
+  const journal = (action) =>
+    withJournal(journalPath(home), (db) => {
+      const terminal = pendingReceipts.get(scope);
+      if (terminal) {
+        db.prepare("UPDATE receipts SET status=? WHERE session=? AND nonce=? AND status='sending'").run(
+          terminal.status,
+          sessionId,
+          terminal.requestId,
+        );
+        pendingReceipts.delete(scope);
+      }
+      return action(db);
+    });
   const supported = platform === 'darwin';
   const revision = (turn) => digest(sessionId, title, turn?.id);
   const notify = () => {
@@ -110,12 +124,12 @@ export function createClaudeSessionSource(
   };
   return {
     async listSnapshot() {
-      const row = supported ? journal((db) => latest(db, sessionId)) : undefined;
-      const deliveryReceipt = receipt(home, row);
       let turn;
       try {
         if (supported) turn = await observe(home, sessionId);
       } catch {}
+      const row = supported ? journal((db) => latest(db, sessionId)) : undefined;
+      const deliveryReceipt = receipt(home, row);
       const status =
         deliveryReceipt?.status === 'queued'
           ? 'running'
@@ -199,14 +213,11 @@ export function createClaudeSessionSource(
       if (result) return result;
       const runKey = key(home, { session: sessionId, nonce: requestId });
       const finish = (status) => {
+        pendingReceipts.set(scope, { requestId, status });
+        active.delete(runKey);
         try {
-          journal((db) =>
-            db
-              .prepare("UPDATE receipts SET status=? WHERE session=? AND nonce=? AND status='sending'")
-              .run(status, sessionId, requestId),
-          );
+          journal(() => {});
         } finally {
-          active.delete(runKey);
           notify();
         }
       };
