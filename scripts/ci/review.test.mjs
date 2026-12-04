@@ -76,6 +76,24 @@ test('DCO checks the root, the proposed range and matching trailers', (t) => {
   assert.equal(run(['commits', fourth, fifth]).status, 1);
 });
 
+test('DCO accepts a GitHub squash whose profile name differs from the trailer', (t) => {
+  const { commit, run } = fixture(t);
+  const first = commit(signedOff, 'one');
+  const profile = { GIT_AUTHOR_NAME: 'Profile Name', GIT_COMMITTER_EMAIL: 'noreply@github.com' };
+  const squash = commit(signedOff, 'two', profile);
+  assert.equal(run(['commits', first, squash]).status, 0);
+  const local = commit(signedOff, 'three', { GIT_AUTHOR_NAME: 'Profile Name' });
+  assert.equal(run(['commits', squash, local]).status, 1);
+  const otherEmail = commit(
+    'Squash\n\nSigned-off-by: Sample Author <456+other@users.noreply.github.com>',
+    'four',
+    profile,
+  );
+  assert.equal(run(['commits', local, otherEmail]).status, 1);
+  const unsigned = commit('Squash without a trailer', 'five', profile);
+  assert.equal(run(['commits', otherEmail, unsigned]).status, 1);
+});
+
 test('private scan fails closed and never prints a matched phrase', (t) => {
   const { commit, review } = fixture(t);
   const first = commit(signedOff, 'safe synthetic fixture');
