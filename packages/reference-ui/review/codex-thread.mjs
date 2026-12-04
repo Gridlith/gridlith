@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { readPilotRollout } from './codex-rollout.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const defaultBox = () => join(homedir(), 'Library', 'Application Support', 'Gridlith', 'thread-outbox');
@@ -255,7 +256,13 @@ async function ownedDelivery(rpc, threadId) {
 }
 export function createCodexThreadSource(
   { threadId, title },
-  { connect = openOwner, root = defaultBox(), readHandoff } = {},
+  {
+    connect = openOwner,
+    root = defaultBox(),
+    readHandoff,
+    pilotThreadId,
+    observeRollout = readPilotRollout,
+  } = {},
 ) {
   validId(threadId);
   if (typeof title !== 'string' || !title.trim() || title.length > 256 || /\p{Cc}/u.test(title))
@@ -271,7 +278,12 @@ export function createCodexThreadSource(
         owner = await connect();
         const thread = await threadInfo(owner.rpc, threadId);
         activity = codexActivityState(thread.status);
-        text = await latestText(owner.rpc, threadId).catch(() => null);
+        if (pilotThreadId === threadId && thread.status?.type === 'notLoaded') {
+          const persisted = await observeRollout(thread, threadId);
+          activity = persisted?.activity;
+          text = persisted?.text;
+        }
+        text ||= await latestText(owner.rpc, threadId).catch(() => null);
       } catch {
       } finally {
         owner?.close();

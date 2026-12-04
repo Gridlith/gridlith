@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, normalize } from 'node:path';
 import {
   applyCodexActivity,
   externalInventorySnapshot,
@@ -100,6 +100,45 @@ export function portfolioStore(
     const stat = await lstat(directory);
     requireValue(stat.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o077));
   }
+  async function loadPilot() {
+    let file;
+    try {
+      await checkDirectory(dir);
+      file = await open(
+        join(dir, `shared-pilot-${bucket}.json`),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      const stat = await file.stat();
+      requireValue(
+        stat.isFile() && stat.uid === process.getuid() && !(stat.mode & 0o077) && stat.size <= 8192,
+      );
+      const p = JSON.parse(await file.readFile('utf8'));
+      const label = (v) => typeof v === 'string' && v.trim() && v.length <= 128 && !/\p{Cc}/u.test(v);
+      requireValue(
+        p.version === 1 && typeof p.projectId === 'string' && projectId.test(p.projectId) && label(p.title),
+      );
+      requireValue(typeof p.codex?.threadId === 'string' && threadId.test(p.codex.threadId));
+      requireValue(
+        typeof p.claude?.sessionId === 'string' && threadId.test(p.claude.sessionId) && label(p.claude.title),
+      );
+      const cwd = p.claude.cwd;
+      requireValue(
+        typeof cwd === 'string' &&
+          cwd.length <= 4096 &&
+          isAbsolute(cwd) &&
+          cwd === normalize(cwd) &&
+          !/\p{Cc}/u.test(cwd),
+      );
+      return {
+        projectId: p.projectId,
+        title: p.title,
+        codex: { threadId: p.codex.threadId },
+        claude: { sessionId: p.claude.sessionId, title: p.claude.title, cwd },
+      };
+    } finally {
+      await file?.close();
+    }
+  }
   async function load() {
     const settings = await registrations();
     let files;
@@ -183,6 +222,7 @@ export function portfolioStore(
     load,
     add,
     readHandoff,
+    loadPilot,
     loadExternalInventory: () => loadExternalInventory(config, dir),
     loadInventory: async (threads = [], force = false) => {
       const snapshot = await loadChatInventory(config, dir);
@@ -193,7 +233,17 @@ export function portfolioStore(
 
 export function createPortfolio(
   config,
-  { store, createProject, createThread, authoredPrSource, observeCodex, readOpenCodex, now = Date.now },
+  {
+    store,
+    createProject,
+    createThread,
+    createClaudeSession,
+    onThreadChange,
+    authoredPrSource,
+    observeCodex,
+    readOpenCodex,
+    now = Date.now,
+  },
 ) {
   const uncertainReceipts = new Map();
   let openOwner,
@@ -297,6 +347,56 @@ export function createPortfolio(
       throw error;
     }
   }
+  // Snapshot requests can finish out of order. Publish only successful reads and
+  // return the freshest completed read to both the periodic list and notifications.
+  function orderedSource(source) {
+    let next = 0,
+      published = 0,
+      latest;
+    return {
+      ...source,
+      get latestSnapshot() {
+        return latest;
+      },
+      async listSnapshot() {
+        const generation = ++next;
+        const snapshot = await source.listSnapshot();
+        if (generation > published) {
+          published = generation;
+          latest = snapshot;
+        }
+        return latest;
+      },
+    };
+  }
+  let claudeBinding;
+  function bindClaude(enrollment) {
+    const key = JSON.stringify(enrollment);
+    if (claudeBinding?.key === key) return claudeBinding;
+    const binding = { key };
+    const id = `claude-code:${enrollment.sessionId}`;
+    binding.source = orderedSource(
+      createClaudeSession(enrollment, {
+        async onStatusChange() {
+          try {
+            const snapshot = await binding.source.listSnapshot();
+            const item = snapshot.items.find(
+              (item) =>
+                item.id === id &&
+                item.sourceKind === 'claude-thread' &&
+                item.threadId === enrollment.sessionId,
+            );
+            if (!item || claudeBinding !== binding) return;
+            if (routes.get(id) === binding.source) onThreadChange?.(item);
+          } catch {
+            /* The next ordinary refresh can recover the observation. */
+          }
+        },
+      }),
+    );
+    claudeBinding = binding;
+    return binding;
+  }
   let authoredRead;
   const authoredRow = { id: 'github:authored', title: 'My PRs', readOnly: true };
   let authoredSnapshot = { items: [], projects: [{ id: authoredRow.id, name: 'My PRs · loading' }] };
@@ -315,6 +415,14 @@ export function createPortfolio(
         authoredRead = undefined;
       });
     const settings = await store.load().catch(() => ({ projects: [], threads: [] }));
+    const enrollment = await store.loadPilot?.().catch(() => undefined);
+    const pilot =
+      createClaudeSession &&
+      enrollment &&
+      settings.threads.some((t) => t.threadId === enrollment.codex.threadId)
+        ? enrollment
+        : undefined;
+    const shared = pilot && { id: `shared-project:${pilot.projectId}`, name: pilot.title };
     const rows = new Map([[config.projectId, { projectId: config.projectId, docsUrl: config.docsUrl }]]);
     for (const p of settings.projects) rows.set(p.projectId, p);
     const entries = [...rows.values()].map((p) => ({
@@ -327,9 +435,16 @@ export function createPortfolio(
       entries.push({
         id,
         title: /\p{Cc}/u.test(thread.title) ? 'Chat' : thread.title,
-        get: () => createThread(thread, { readHandoff: store.readHandoff }),
+        get: () =>
+          createThread(thread, { readHandoff: store.readHandoff, pilotThreadId: pilot?.codex.threadId }),
       });
     }
+    if (!pilot) claudeBinding = undefined;
+    if (pilot)
+      entries.push({
+        id: `claude-project:${pilot.claude.sessionId}`,
+        get: () => bindClaude(pilot.claude).source,
+      });
     const results = await Promise.all(
       entries.map(async (e) => {
         try {
@@ -410,9 +525,27 @@ export function createPortfolio(
       Object.assign(sourceObservations, external.sourceObservations);
       Object.assign(completeChatSources, external.completeChatSources);
       projects.push(...external.projects);
-      items.push(...external.items);
+      items.push(...external.items.filter((item) => !seen.has(item.id)));
     } catch {
       // Retain independently verified sources.
+    }
+    if (pilot) {
+      // Only the two exact registrations acquire the shared identity. A native
+      // project or chat with a matching title stays in its own inventory row.
+      const codexProject = `codex-project:${pilot.codex.threadId}`,
+        claudeProject = `claude-project:${pilot.claude.sessionId}`;
+      const index = projects.findIndex((p) => p.id === codexProject);
+      if (index >= 0) projects.splice(index, 1, shared);
+      const claudeIndex = projects.findIndex((p) => p.id === claudeProject);
+      if (claudeIndex >= 0) projects.splice(claudeIndex, 1);
+      const ids = new Set([`codex:${pilot.codex.threadId}`, `claude-code:${pilot.claude.sessionId}`]);
+      for (let i = 0; i < items.length; i++) {
+        let item = items[i];
+        if (!ids.has(item.id)) continue;
+        if (item.sourceKind === 'claude-thread')
+          item = claudeBinding?.source.latestSnapshot?.items.find((chat) => chat.id === item.id) || item;
+        items[i] = { ...item, projectId: shared.id, projectName: shared.name };
+      }
     }
     routes = next;
     documents = links;
