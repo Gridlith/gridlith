@@ -249,7 +249,12 @@ function turnTime(id) {
 }
 function padText(native, receipt) {
   if (receipt?.status !== 'replied' || !receipt.replyText) return native?.text;
-  if (native?.text) {
+  if (
+    native?.text &&
+    uuid.test(native.textTurnId) &&
+    uuid.test(receipt.turnId) &&
+    native.textTurnId !== receipt.turnId
+  ) {
     const nativeTime = turnTime(native.textTurnId),
       answeredTime = turnTime(receipt.turnId);
     if (

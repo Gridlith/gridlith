@@ -207,6 +207,9 @@ test('a reopened pad retains its durable reply until a verified later native tur
     turnId = answerTurn;
     nativeText = 'Earlier draft input';
     assert.equal((await snapshot()).text, reply.replyText);
+    time = Date.parse('2026-01-04T12:00:00Z');
+    nativeText = 'Later aside within the answered turn';
+    assert.equal((await snapshot()).text, reply.replyText);
     turnId = nextTurn;
     nativeText = 'New independent follow-up';
     assert.equal((await snapshot()).text, nativeText);
