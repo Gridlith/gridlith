@@ -36,7 +36,13 @@ export function checkCommits(commits) {
     if (!noreply.test(email) || !(noreply.test(committer) || committer === 'noreply@github.com')) {
       throw new ReviewError(`Commit ${id}: expected GitHub noreply author and committer addresses.`);
     }
-    if (!trailers.trimEnd().split('\n').includes(`${author} <${email}>`)) {
+    const signoffs = trailers.trimEnd().split('\n');
+    // A web squash takes the author name from the GitHub profile, which can
+    // differ from the name in the squashed commits' trailers. For those
+    // commits, a trailer with the author's noreply address is sufficient.
+    const squashSignoff =
+      committer === 'noreply@github.com' && signoffs.some((line) => line.endsWith(` <${email}>`));
+    if (!signoffs.includes(`${author} <${email}>`) && !squashSignoff) {
       throw new ReviewError(`Commit ${id}: expected a DCO trailer matching the author.`);
     }
   }
