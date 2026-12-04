@@ -140,6 +140,7 @@ export function createSession(
     queued: 'Queued for thread',
     accepted: 'Delivered to thread',
     replied: 'Thread replied',
+    'not-sent': 'Message was not sent. Review the destination and confirm again.',
     unknown: 'Thread delivery unverified. Check the conversation before sending another message.',
   };
   function threadReceipt(item) {
@@ -169,14 +170,17 @@ export function createSession(
       return;
     }
     if (local?.status === 'sent' && receipt.status !== 'replied') return;
-    const status = receipt.status === 'accepted' ? 'sent' : receipt.status;
+    const status = { accepted: 'sent', 'not-sent': 'failed' }[receipt.status] || receipt.status;
     if (local?.status === 'unknown' && status === 'queued') return;
     // A staged edit or a newer intent can coexist with an earlier provider receipt.
     if (local) deliveryStatus.set(key, { ...local, status, message: receipt.message });
     if (draft?.id === item.id && draft.url === deliveryUrl(item) && draft.requestId === receipt.requestId) {
       if (status === 'replied') scroll = 0;
       draft = { ...draft, status, replyText: receipt.replyText, replyRevision: item.revision };
-      delivered.set(draftKey(draft), status);
+      if (status === 'failed') {
+        delivered.delete(draftKey(draft));
+        draft.canConfirm = !!draftTargetUrl(item) && draft.revision === item.revision;
+      } else delivered.set(draftKey(draft), status);
     }
   }
   const draftKey = (value) =>
