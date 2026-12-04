@@ -347,29 +347,53 @@ export function createPortfolio(
       throw error;
     }
   }
+  // Snapshot requests can finish out of order. Publish only successful reads and
+  // return the freshest completed read to both the periodic list and notifications.
+  function orderedSource(source) {
+    let next = 0,
+      published = 0,
+      latest;
+    return {
+      ...source,
+      get latestSnapshot() {
+        return latest;
+      },
+      async listSnapshot() {
+        const generation = ++next;
+        const snapshot = await source.listSnapshot();
+        if (generation > published) {
+          published = generation;
+          latest = snapshot;
+        }
+        return latest;
+      },
+    };
+  }
   let claudeBinding;
   function bindClaude(enrollment) {
     const key = JSON.stringify(enrollment);
     if (claudeBinding?.key === key) return claudeBinding;
-    const binding = { key, revision: 0 };
+    const binding = { key };
     const id = `claude-code:${enrollment.sessionId}`;
-    binding.source = createClaudeSession(enrollment, {
-      async onStatusChange() {
-        const revision = ++binding.revision;
-        try {
-          const snapshot = await binding.source.listSnapshot();
-          const item = snapshot.items.find(
-            (item) =>
-              item.id === id && item.sourceKind === 'claude-thread' && item.threadId === enrollment.sessionId,
-          );
-          if (!item || revision !== binding.revision || claudeBinding !== binding) return;
-          binding.latest = item;
-          if (routes.get(id) === binding.source) onThreadChange?.(item);
-        } catch {
-          /* The next ordinary refresh can recover the observation. */
-        }
-      },
-    });
+    binding.source = orderedSource(
+      createClaudeSession(enrollment, {
+        async onStatusChange() {
+          try {
+            const snapshot = await binding.source.listSnapshot();
+            const item = snapshot.items.find(
+              (item) =>
+                item.id === id &&
+                item.sourceKind === 'claude-thread' &&
+                item.threadId === enrollment.sessionId,
+            );
+            if (!item || claudeBinding !== binding) return;
+            if (routes.get(id) === binding.source) onThreadChange?.(item);
+          } catch {
+            /* The next ordinary refresh can recover the observation. */
+          }
+        },
+      }),
+    );
     claudeBinding = binding;
     return binding;
   }
@@ -416,7 +440,6 @@ export function createPortfolio(
       });
     }
     if (!pilot) claudeBinding = undefined;
-    const beforeClaude = claudeBinding?.revision;
     if (pilot)
       entries.push({
         id: `claude-project:${pilot.claude.sessionId}`,
@@ -519,12 +542,8 @@ export function createPortfolio(
       for (let i = 0; i < items.length; i++) {
         let item = items[i];
         if (!ids.has(item.id)) continue;
-        if (
-          item.sourceKind === 'claude-thread' &&
-          claudeBinding?.revision !== beforeClaude &&
-          claudeBinding?.latest?.id === item.id
-        )
-          item = claudeBinding.latest;
+        if (item.sourceKind === 'claude-thread')
+          item = claudeBinding?.source.latestSnapshot?.items.find((chat) => chat.id === item.id) || item;
         items[i] = { ...item, projectId: shared.id, projectName: shared.name };
       }
     }
