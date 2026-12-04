@@ -6,6 +6,7 @@ import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/pro
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readPilotRollout } from './codex-rollout.mjs';
+import { advanceCodexWake } from './codex-wake.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const defaultBox = () => join(homedir(), 'Library', 'Application Support', 'Gridlith', 'thread-outbox');
@@ -236,7 +237,7 @@ async function latestText(rpc, threadId) {
 }
 async function ownedDelivery(rpc, threadId) {
   const thread = await threadInfo(rpc, threadId);
-  if (!['active', 'idle'].includes(thread.status?.type)) return null;
+  if (thread.canAcceptDirectInput === false || !['active', 'idle'].includes(thread.status?.type)) return null;
   let cursor;
   const seen = new Set();
   do {
@@ -262,6 +263,8 @@ export function createCodexThreadSource(
     readHandoff,
     pilotThreadId,
     observeRollout = readPilotRollout,
+    concordRoute,
+    writerClosed,
   } = {},
 ) {
   validId(threadId);
@@ -271,12 +274,25 @@ export function createCodexThreadSource(
     projectId = `codex-project:${threadId}`,
     url = `codex://threads/${threadId}`;
   const destination = `${title} · Codex chat ${threadId}`;
+  const pilotRoute = pilotThreadId === threadId ? concordRoute : undefined;
+  const advance = (rpc) =>
+    advanceCodexWake({
+      rpc,
+      threadId,
+      destination,
+      concordRoute: pilotRoute,
+      threadInfo,
+      ownedDelivery,
+      observeRollout,
+      writerClosed,
+    });
   return {
     async listSnapshot() {
-      let owner, text, activity;
+      let owner, text, activity, nativeReceipt;
       try {
         owner = await connect();
         const thread = await threadInfo(owner.rpc, threadId);
+        if (pilotRoute) nativeReceipt = await advance(owner.rpc).catch(() => null);
         activity = codexActivityState(thread.status);
         if (pilotThreadId === threadId && thread.status?.type === 'notLoaded') {
           const persisted = await observeRollout(thread, threadId);
@@ -295,7 +311,9 @@ export function createCodexThreadSource(
       }
       text ||= 'Registered chat. Dictate a message to continue this conversation.';
       const dir = await directory(root, threadId);
-      const latest = (await records(dir, threadId)).at(-1);
+      const latest =
+        (pilotRoute && (nativeReceipt || (await pilotRoute.latest()))) ||
+        (await records(dir, threadId)).at(-1);
       const item = {
         id,
         threadId,
@@ -306,6 +324,8 @@ export function createCodexThreadSource(
         title,
         sourceUrl: url,
         draftUrl: url,
+        ...(pilotRoute &&
+          ['queued', 'unknown', 'accepted'].includes(latest?.status) && { awaitingReply: true }),
         threadDestination: destination,
         agentDestination: destination,
         options: [],
@@ -315,7 +335,13 @@ export function createCodexThreadSource(
         revision: createHash('sha256')
           .update(JSON.stringify([threadId, title, text]))
           .digest('hex'),
-        ...(latest && { deliveryReceipt: { requestId: latest.requestId, status: latest.status } }),
+        ...(latest && {
+          deliveryReceipt: {
+            requestId: latest.requestId,
+            status: latest.status,
+            ...(latest.replyText && { replyText: latest.replyText }),
+          },
+        }),
       };
       return { projects: [{ id: projectId, name: title }], items: [item], completedIds: [] };
     },
@@ -331,6 +357,28 @@ export function createCodexThreadSource(
       )
         throw refused();
       validId(requestId);
+      if (pilotRoute) {
+        const submitted = await pilotRoute.submit({ requestId, text, destination, revision: item.revision });
+        let owner;
+        try {
+          owner = await connect();
+          const receipt = await advance(owner.rpc);
+          if (receipt?.requestId === requestId && receipt.status === 'unknown')
+            throw Error('Delivery unverified.');
+          return {
+            status:
+              receipt?.requestId === requestId && ['accepted', 'replied'].includes(receipt.status)
+                ? 'accepted'
+                : 'queued',
+            receiptId: requestId,
+          };
+        } catch (error) {
+          if (!owner) return submitted;
+          throw error;
+        } finally {
+          owner?.close();
+        }
+      }
       let owner, route;
       try {
         try {
