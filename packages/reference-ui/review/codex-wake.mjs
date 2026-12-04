@@ -21,64 +21,122 @@ export async function closedRollout(path) {
     return false;
   }
 }
-async function submittedTurn(rpc, threadId, receipt) {
-  const turns = await rpc('thread/turns/list', {
-    threadId,
-    limit: receipt.turnId ? 100 : 8,
-    sortDirection: 'desc',
-    itemsView: 'notLoaded',
-  });
-  const candidates = (turns.data || []).filter(
-    (turn) => uuid(turn.id) && (!receipt.turnId || turn.id === receipt.turnId),
+const searches = new Map();
+function searchFor(threadId, requestId) {
+  const key = `${threadId}:${requestId}`;
+  if (!searches.has(key)) {
+    if (searches.size >= 32) searches.delete(searches.keys().next().value);
+    searches.set(key, { turns: new Map() });
+  }
+  return searches.get(key);
+}
+function displayReply(text) {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= 98304) return text;
+  let end = 90 * 1024;
+  while ((bytes[end] & 0xc0) === 0x80) end--;
+  return (
+    bytes.toString('utf8', 0, end) +
+    '\n\n[Gridlith excerpt: first 90 KiB. Open the Codex chat for the full reply.]'
   );
-  for (const turn of candidates) {
-    let cursor,
-      reply,
-      matched = false;
-    for (let page = 0; page < 32; page++) {
-      const result = await rpc('thread/items/list', {
-        threadId,
-        turnId: turn.id,
-        sortDirection: 'desc',
-        limit: 32,
-        deferOutput: { commandExecution: true, mcpToolCall: true },
-        ...(cursor && { cursor }),
-      });
+}
+
+async function submittedTurn(rpc, threadId, receipt) {
+  const search = searchFor(threadId, receipt.requestId);
+  search.pending ??= scanTurnHistory(rpc, threadId, receipt, search).finally(() => {
+    search.pending = undefined;
+  });
+  return search.pending;
+}
+async function scanTurnHistory(rpc, threadId, receipt, search) {
+  let candidates;
+  if (receipt.turnId) {
+    if (!uuid(receipt.turnId)) return;
+    candidates = [receipt.turnId];
+  } else {
+    const turns = await rpc('thread/turns/list', {
+      threadId,
+      limit: 8,
+      sortDirection: 'desc',
+      itemsView: 'notLoaded',
+      ...(search.turnCursor && { cursor: search.turnCursor }),
+    });
+    const since = Date.parse(receipt.submittedAt);
+    candidates = (turns.data || [])
+      .filter(
+        (turn) =>
+          uuid(turn.id) &&
+          !(
+            Number.isFinite(since) &&
+            typeof turn.completedAt === 'number' &&
+            turn.completedAt * 1000 < since - 1000
+          ),
+      )
+      .map((t) => t.id);
+    // Rotate through additional turns on successive observations. Keep the current
+    // batch while its item histories still have older pages to examine.
+    search.nextTurnCursor = candidates.length ? turns.nextCursor : undefined;
+  }
+  let more = false;
+  for (const turnId of candidates) {
+    let scan = search.turns.get(turnId);
+    if (!scan) {
+      scan = {};
+      search.turns.set(turnId, scan);
+    }
+    if (scan.reply) return { requestId: receipt.requestId, turnId, status: 'replied', replyText: scan.reply };
+    let remaining = false;
+    for (let page = 0; page < 2; page++) {
+      const before = scan.cursor;
+      let result;
+      try {
+        result = await rpc('thread/items/list', {
+          threadId,
+          turnId,
+          sortDirection: 'asc',
+          limit: 32,
+          deferOutput: { commandExecution: true, mcpToolCall: true },
+          ...(before && { cursor: before }),
+        });
+      } catch (error) {
+        // A cursor can expire after compaction. Re-establish attribution from
+        // the beginning next time; never carry confirmation across a missing span.
+        search.turns.delete(turnId);
+        throw error;
+      }
+      let last;
       for (const entry of result.data || []) {
-        if (entry.turnId !== turn.id) continue;
+        if (entry.turnId !== turnId) continue;
         const item = entry.item;
-        if (
-          !matched &&
-          reply === undefined &&
-          item?.type === 'agentMessage' &&
+        if (!item) continue;
+        last = item.id;
+        if (item.type === 'userMessage') {
+          if (item.clientId === receipt.requestId) {
+            scan.matched = true;
+            scan.eligible = true;
+          } else if (scan.matched) scan.eligible = false;
+        } else if (
+          scan.eligible &&
+          item.type === 'agentMessage' &&
           item.phase === 'final_answer' &&
           !item.moderation?.moderated &&
           typeof item.text === 'string' &&
-          Buffer.byteLength(item.text) <= 98304 &&
           item.text.trim()
-        )
-          reply = item.text;
-        if (item?.type === 'userMessage') {
-          if (item.clientId === receipt.requestId) {
-            matched = true;
-            break;
-          }
-          // Any answer after a later input belongs to that newer conversation.
-          reply = null;
+        ) {
+          // The official final_answer phase is the native answer. An answer to
+          // a subsequent input cannot satisfy this request, even within one turn.
+          scan.reply = displayReply(item.text);
+          return { requestId: receipt.requestId, turnId, status: 'replied', replyText: scan.reply };
         }
       }
-      cursor = result.nextCursor;
-      if (matched || !cursor) break;
+      remaining = !!result.nextCursor;
+      scan.cursor = result.nextCursor || (last ? { type: 'item', itemId: last } : before);
+      if (!remaining) break;
     }
-    if (matched)
-      return {
-        requestId: receipt.requestId,
-        turnId: turn.id,
-        ...(turn.status === 'completed' && reply
-          ? { status: 'replied', replyText: reply }
-          : { status: 'accepted' }),
-      };
+    more ||= remaining;
+    if (scan.matched) return { requestId: receipt.requestId, turnId, status: 'accepted' };
   }
+  if (!more) search.turnCursor = search.nextTurnCursor;
 }
 async function idleWithoutWriter(thread, id, observeRollout, writerClosed) {
   if (thread.status?.type !== 'notLoaded') return false;

@@ -54,7 +54,8 @@ function fixture() {
       state.calls.push([method, p]);
       if (method === 'thread/turns/list')
         return { data: state.items.length ? [{ id: turnId, status: 'completed' }] : [] };
-      if (method === 'thread/items/list') return { data: state.items.map((item) => ({ item, turnId })) };
+      if (method === 'thread/items/list')
+        return { data: state.items.toReversed().map((item) => ({ item, turnId })) };
       if (method === 'thread/queue/list') return { data: state.queue };
       if (method === 'thread/queue/add') {
         assert.deepEqual(p.input, [{ type: 'text', text, text_elements: [] }]);
@@ -135,4 +136,37 @@ test('a lost send acknowledgement is recovered solely by exact client ID', async
   state.items[1].clientId = requestId;
   assert.equal((await advance()).replyText, 'Other answer');
   assert.equal(state.claims, 1);
+});
+test('a known old turn advances through long histories and marks oversized UTF-8 previews', async () => {
+  const { advance, ctx, state, requestId, turnId } = fixture();
+  state.receipt = { requestId, turnId, status: 'accepted' };
+  const rows = Array.from({ length: 380 }, () => ({ id: randomUUID(), type: 'commandExecution' }));
+  rows[140] = { id: randomUUID(), type: 'userMessage', clientId: requestId };
+  rows.push({ id: randomUUID(), type: 'agentMessage', phase: 'final_answer', text: '🌳'.repeat(30000) });
+  let pages = 0,
+    maximum = 0;
+  ctx.rpc = async (method, p) => {
+    assert.equal(method, 'thread/items/list');
+    assert.equal(p.turnId, turnId);
+    let start = 0;
+    if (typeof p.cursor === 'string') start = Number(p.cursor);
+    else if (p.cursor) start = rows.findIndex((i) => i.id === p.cursor.itemId) + 1;
+    assert.ok(start >= maximum);
+    maximum = start;
+    pages++;
+    return {
+      data: rows.slice(start, start + p.limit).map((item) => ({ turnId, item })),
+      nextCursor: start + p.limit < rows.length ? String(start + p.limit) : null,
+    };
+  };
+  let r;
+  for (let i = 0; i < 8; i++) {
+    r = await advance();
+    if (r.status === 'replied') break;
+  }
+  assert.equal(r.status, 'replied');
+  assert.equal(pages, 12);
+  assert.ok(Buffer.byteLength(r.replyText) < 98304);
+  assert.match(r.replyText, /Gridlith excerpt: first 90 KiB/);
+  assert.ok(!r.replyText.includes('�'));
 });
