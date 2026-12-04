@@ -181,6 +181,7 @@ console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,sessi
       obs.argv.includes('--strict-mcp-config') &&
       obs.argv.includes('--disable-slash-commands'),
   );
+  assert.ok(obs.envKeys.includes('USER'));
   assert.ok(!obs.envKeys.some((k) => k.includes('TOKEN') || k.includes('KEY')));
   await assert.rejects(startClaude(home, enrollment.sessionId, 'wrong session').result, /unverified/);
 });

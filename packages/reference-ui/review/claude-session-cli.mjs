@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -99,6 +100,7 @@ export function startClaude(home, sessionId, text) {
   // contains credentials for other providers and is never inherited.
   const env = {
     HOME: home,
+    USER: userInfo().username, // Claude CLI looks up its subscription credentials for this macOS user.
     PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
