@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { displayReply } from './session-reply.mjs';
+
 // The native CLI's successful JSON result identifies the resumed UUID and
 // contains the response to this one stdin turn. Never infer a reply from an
 // unrelated "latest assistant message" in the session transcript.
@@ -38,8 +40,8 @@ export function claudeConcordRelay({ route, home, sessionId, destination, revisi
       void job.result.then(
         (replyText) =>
           finish(
-            typeof replyText === 'string' && replyText.trim() && Buffer.byteLength(replyText) <= 98304
-              ? { requestId, status: 'replied', replyText }
+            typeof replyText === 'string' && replyText.trim()
+              ? { requestId, status: 'replied', replyText: displayReply(replyText, 'Claude Code') }
               : { requestId, status: 'accepted' },
           ),
         (error) => finish({ requestId, status: error?.code === 'DRAFT_NOT_SENT' ? 'not-sent' : 'unknown' }),

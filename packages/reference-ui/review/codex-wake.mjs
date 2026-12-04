@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { displayReply } from './session-reply.mjs';
+
 const exec = promisify(execFile);
 const uuid = (s) =>
   typeof s === 'string' && s.length === 36 && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s);
@@ -39,16 +41,6 @@ function exactInput(input, receipt) {
     input[0]?.type === 'text' &&
     typeof input[0].text === 'string' &&
     wordingHash(input[0].text) === receipt.wordingHash
-  );
-}
-function displayReply(text) {
-  const bytes = Buffer.from(text);
-  if (bytes.length <= 98304) return text;
-  let end = 90 * 1024;
-  while ((bytes[end] & 0xc0) === 0x80) end--;
-  return (
-    bytes.toString('utf8', 0, end) +
-    '\n\n[Gridlith excerpt: first 90 KiB. Open the Codex chat for the full reply.]'
   );
 }
 
@@ -136,7 +128,7 @@ async function scanTurnHistory(rpc, threadId, receipt, search) {
         ) {
           // The official final_answer phase is the native answer. An answer to
           // a subsequent input cannot satisfy this request, even within one turn.
-          scan.reply = displayReply(item.text);
+          scan.reply = displayReply(item.text, 'Codex');
           return { requestId: receipt.requestId, turnId, status: 'replied', replyText: scan.reply };
         }
       }

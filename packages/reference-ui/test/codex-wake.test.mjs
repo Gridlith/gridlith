@@ -59,12 +59,10 @@ function fixture() {
         return { data: state.items.length ? [{ id: turnId, status: 'completed' }] : [] };
       if (method === 'thread/items/list')
         return {
-          data: state.items
-            .toReversed()
-            .map((item) => ({
-              item: { ...(item.type === 'userMessage' && { content: [{ type: 'text', text }] }), ...item },
-              turnId,
-            })),
+          data: state.items.toReversed().map((item) => ({
+            item: { ...(item.type === 'userMessage' && { content: [{ type: 'text', text }] }), ...item },
+            turnId,
+          })),
         };
       if (method === 'thread/queue/list') return { data: state.queue };
       if (method === 'thread/queue/add') {
