@@ -72,6 +72,8 @@ cp "$here/Info.plist" "$app/Contents/Info.plist"
 cp "$here/Gridlith.swift" "$scratch/main.swift"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos13.0 \
   -module-cache-path "$scratch/modules" "$scratch/main.swift" "$here/ReviewControls.swift" "$here/ChromeProfiles.swift" -o "$app/Contents/MacOS/Gridlith"
+xcrun clang -O2 -Wall -Wextra -Werror -target arm64-apple-macos13.0 "$here/CodexOwnerProbe.c" -lproc -o "$resources/codex-owner-probe"
+codesign --force --sign - "$resources/codex-owner-probe"
 codesign --force --sign - "$bin/gridlith-push2-device"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

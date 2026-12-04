@@ -66,9 +66,11 @@ On a thread pad, **Focus** opens that exact conversation in the Codex desktop ap
 
 ### Reply to the two enrolled pilot sessions
 
-On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Return to that pad to see its receipt and the next response. A queued or unverified receipt calls for checking delivery before retrying.
+On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Keep the pad selected. When **Thread replied** appears, the answer replaces the preview on both displays. Scroll to read longer answers. **Queued for thread** means Gridlith is waiting for the enrolled receiver. **Delivered to thread** means the receiver accepted the message and a reply is pending. If delivery is unverified, check the chat before starting a new request. Reloading the matrix checks the same receipt.
 
 Use an already registered Codex thread and a dedicated local Claude Code pilot conversation. The Claude session runs in its own private working directory with tools disabled. The Mac must be awake and signed in to the local clients. Focus on an enrolled Codex pad uses its native window; Claude replies go to the enrolled session through the local CLI. Imported conversations outside this enrollment retain their existing board behavior.
+
+Concord keeps confirmations and correlated replies on this Mac, scoped to the enrolled project and local viewer. The Claude receiver resumes the dedicated session. The Codex receiver uses the exact thread ID and checks which process owns it. It can wake an idle, released session. When another owner still holds the chat, Gridlith waits for a verified delivery path. Each session accepts one outstanding request at a time.
 
 ### Grouped desktop chats
 
