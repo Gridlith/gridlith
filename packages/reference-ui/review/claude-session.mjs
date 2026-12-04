@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pilotCwd, readTurn, startClaude, uuid } from './claude-session-cli.mjs';
+import { claudeConcordRelay } from './claude-session-concord.mjs';
 
 const active = new Set();
 const pendingReceipts = new Map();
@@ -82,6 +83,7 @@ export function createClaudeSessionSource(
     home = homedir(),
     platform = process.platform,
     journalPath = privateJournalPath,
+    concordRoute,
     observe = readTurn,
     start = startClaude,
     onStatusChange = () => {},
@@ -122,22 +124,36 @@ export function createClaudeSessionSource(
       onStatusChange();
     } catch {}
   };
+  const relay =
+    concordRoute &&
+    claudeConcordRelay({ route: concordRoute, home, sessionId, destination, revision, start, notify });
   return {
     async listSnapshot() {
       let turn;
       try {
         if (supported) turn = await observe(home, sessionId);
       } catch {}
-      const row = supported ? journal((db) => latest(db, sessionId)) : undefined;
-      const deliveryReceipt = receipt(home, row);
-      const status =
-        deliveryReceipt?.status === 'queued'
-          ? 'running'
-          : row?.status === 'sending' || !turn?.idle
-            ? 'stale'
-            : 'idle';
+      let deliveryReceipt,
+        running = false,
+        unavailable = false;
+      if (supported && relay) {
+        try {
+          ({ deliveryReceipt, running } = await relay.snapshot(turn));
+        } catch {
+          unavailable = true;
+        }
+      } else if (supported) {
+        const row = journal((db) => latest(db, sessionId));
+        deliveryReceipt = receipt(home, row);
+        running = deliveryReceipt?.status === 'queued';
+        unavailable = row?.status === 'sending' && !running;
+      }
+      const pending = relay && ['unknown', 'queued', 'accepted'].includes(deliveryReceipt?.status);
+      const status = running ? 'running' : unavailable || pending || !turn?.idle ? 'stale' : 'idle';
+      const newerNativeTurn = Date.parse(turn?.timestamp) > Date.parse(deliveryReceipt?.repliedAt);
+      const latestText = newerNativeTurn ? turn.text : deliveryReceipt?.replyText || turn?.text;
       const text = supported
-        ? turn?.text || 'Enrolled Claude session. Latest message unavailable.'
+        ? latestText || 'Enrolled Claude session. Latest message unavailable.'
         : 'The enrolled Claude session is available on its Mac.';
       return {
         projects: [{ id: projectId, name: title }],
@@ -186,6 +202,7 @@ export function createClaudeSessionSource(
         throw refusal();
       const fingerprint = digest(destination, text);
       const turn = await observe(home, sessionId).catch(() => null);
+      if (relay) return relay.send({ requestId, text, destination, revision: item.revision }, turn);
       const result = journal((db) => {
         db.exec('BEGIN IMMEDIATE');
         try {
