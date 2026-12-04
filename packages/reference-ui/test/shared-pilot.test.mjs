@@ -199,3 +199,56 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
   assert.equal(deliveries.length, 2);
   assert.ok(!session.frame().rows.some((r) => r.id === 'shared-project:shared'));
 });
+
+test('a slower session notification cannot restore text superseded by a refresh', async () => {
+  let text = 'initial',
+    delayed,
+    started,
+    notify;
+  const gate = new Promise((resolve) => {
+    started = resolve;
+  });
+  const id = `claude-code:${claude}`;
+  function snapshot() {
+    const projectId = `claude-project:${claude}`;
+    return {
+      projects: [{ id: projectId, name: 'Session' }],
+      items: [{ id, projectId, sourceKind: 'claude-thread', threadId: claude, text }],
+      completedIds: [],
+    };
+  }
+  const updates = [];
+  const portfolio = createPortfolio(scope, {
+    store: {
+      load: async () => ({ projects: [], threads: [{ threadId: codex, title: 'Codex' }] }),
+      loadPilot: async () => pilot,
+    },
+    createProject: () => ({ listSnapshot: async () => ({ projects: [], items: [] }) }),
+    createThread: () => ({ listSnapshot: async () => ({ projects: [], items: [] }) }),
+    createClaudeSession: (_, options) => {
+      notify = options.onStatusChange;
+      return {
+        async listSnapshot() {
+          const value = snapshot();
+          if (text === 'slow') {
+            started();
+            await new Promise((resolve) => {
+              delayed = resolve;
+            });
+          }
+          return value;
+        },
+      };
+    },
+    onThreadChange: (item) => updates.push(item.text),
+  });
+  await portfolio.listSnapshot();
+  text = 'slow';
+  const notification = notify();
+  await gate;
+  text = 'newest';
+  assert.equal((await portfolio.listSnapshot()).items.find((item) => item.id === id).text, 'newest');
+  delayed();
+  await notification;
+  assert.deepEqual(updates, ['newest']);
+});
