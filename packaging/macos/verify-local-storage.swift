@@ -214,6 +214,11 @@ private func verifyReviewControls() throws {
     }
     record(true); precondition(keys.isEmpty && messages == ["Permission required"])
     let threadURL = "codex://threads/12345678-abcd-1234-9876-123456789abc"
+    let pilotID = "00000000-0000-4000-8000-000000000001"
+    let draftAddress = "claude-code://sessions/" + pilotID
+    precondition(matchesClaudeDraft(draftAddress, itemID: "claude-code:" + pilotID))
+    precondition(!matchesClaudeDraft(draftAddress, itemID: "codex:" + pilotID))
+    precondition(!matchesClaudeDraft(draftAddress + "?other=1", itemID: "claude-code:" + pilotID))
     precondition(codexThreadURL(threadURL)?.absoluteString == threadURL)
     for invalid in [threadURL + "?x", threadURL + "/", threadURL.uppercased(), threadURL + "\n"] {
         precondition(codexThreadURL(invalid) == nil)
