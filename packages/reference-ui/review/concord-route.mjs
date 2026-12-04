@@ -159,8 +159,12 @@ export function createConcordRoute(
           return { status: status === 'replied' ? 'accepted' : status, receiptId: requestId };
         }
         const pending = r.db
-          .prepare("select * from gridlith_intents where agent=? and status not in ('replied','not-sent')")
-          .get(agent);
+          .prepare(
+            "select * from gridlith_intents where agent=? and status not in ('replied','not-sent') and not (? and status='accepted' and turn is null)",
+          )
+          // Claude returns a final CLI result. An accepted receipt without a turn ID
+          // records a completed invocation which produced no displayable reply.
+          .get(agent, Number(kind === 'claude-code'));
         if (pending && state(r, pending, sessionId, agent).status !== 'not-sent') throw refused();
         api.ensureAgentRegistered(r, { agentId: operator, kind: 'gridlith' });
         api.ensureAgentRegistered(r, { agentId: agent, kind });

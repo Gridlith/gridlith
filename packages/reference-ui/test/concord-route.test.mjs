@@ -173,3 +173,45 @@ test(
     assert.equal(calls, 1);
   },
 );
+
+test('completed Claude runs without text release the pad and never repeat on reconnect', local, async (t) => {
+  const { home, config, route } = await fixture(t);
+  const reg = { sessionId: config.sessionId, title: 'Pilot', cwd: pilotCwd(home) };
+  const turn = { id: randomUUID(), idle: true, text: 'Previous turn' };
+  let result,
+    starts = 0;
+  const source = () =>
+    createClaudeSessionSource(reg, {
+      home,
+      platform: 'darwin',
+      concordRoute: route(),
+      observe: async () => turn,
+      start() {
+        starts++;
+        return { result: Promise.resolve(result) };
+      },
+    });
+  let active = source();
+  for (const empty of [undefined, '   ', null, {}]) {
+    result = empty;
+    const item = (await active.listSnapshot()).items[0];
+    const intent = {
+      requestId: randomUUID(),
+      text: 'Another confirmed turn',
+      revision: item.revision,
+      destination: item.threadDestination,
+    };
+    await route().submit(intent);
+    await active.listSnapshot();
+    await new Promise((done) => setImmediate(done));
+    active = source();
+    const pad = (await active.listSnapshot()).items[0];
+    assert.equal(pad.status, 'idle');
+    assert.ok(pad.draftUrl);
+    assert.equal(pad.deliveryReceipt.status, 'accepted');
+    assert.equal(pad.deliveryReceipt.replyText, undefined);
+    assert.equal((await route().submit(intent)).status, 'accepted');
+    assert.equal(await route().claim(), null);
+  }
+  assert.equal(starts, 4);
+});

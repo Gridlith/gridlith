@@ -148,7 +148,10 @@ export function createClaudeSessionSource(
         running = deliveryReceipt?.status === 'queued';
         unavailable = row?.status === 'sending' && !running;
       }
-      const pending = relay && ['unknown', 'queued', 'accepted'].includes(deliveryReceipt?.status);
+      const pending =
+        relay &&
+        (['unknown', 'queued'].includes(deliveryReceipt?.status) ||
+          (deliveryReceipt?.status === 'accepted' && !!deliveryReceipt.turnId));
       const status = running ? 'running' : unavailable || pending || !turn?.idle ? 'stale' : 'idle';
       const newerNativeTurn = Date.parse(turn?.timestamp) > Date.parse(deliveryReceipt?.repliedAt);
       const latestText = newerNativeTurn ? turn.text : deliveryReceipt?.replyText || turn?.text;

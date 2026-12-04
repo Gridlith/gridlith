@@ -58,7 +58,8 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
   const routes = [],
     signals = new Map();
   const deliveries = [],
-    receipts = new Map();
+    receipts = new Map(),
+    padTexts = new Map();
   const stamp = new Date().toISOString();
   const chat = (source, id) => ({
     source,
@@ -89,7 +90,7 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
               sourceUrl: isClaude ? undefined : url,
               draftUrl: !isClaude || claudeState === 'idle' ? url : undefined,
               title: kind,
-              text: 'Current question',
+              text: padTexts.get(id) || 'Current question',
               options: [],
               status: isClaude ? claudeState : 'running',
               revision: 'one',
@@ -205,12 +206,14 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
     receipts.set(id, { requestId: 'stale-receipt', status: 'replied', replyText: 'Earlier answer' });
     await notify();
     assert.ok(session.frame().draft);
+    const displayed = column ? 'A verified later turn' : 'Exact new answer';
+    padTexts.set(id, displayed);
     receipts.set(id, { requestId: draft.nonce, status: 'replied', replyText: 'Exact new answer' });
     await notify();
     assert.equal(session.frame().selectedId, id);
     assert.equal(session.frame().draft, undefined);
     const answered = session.frame().items.find((i) => i.id === id);
-    assert.equal(answered.text, 'Exact new answer');
+    assert.equal(answered.text, displayed);
     assert.equal(answered.deliveryStatus, 'Thread replied');
   }
   assert.deepEqual(
