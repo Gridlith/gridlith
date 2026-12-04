@@ -411,7 +411,8 @@ export function createPortfolio(
       entries.push({
         id,
         title: /\p{Cc}/u.test(thread.title) ? 'Chat' : thread.title,
-        get: () => createThread(thread, { readHandoff: store.readHandoff }),
+        get: () =>
+          createThread(thread, { readHandoff: store.readHandoff, pilotThreadId: pilot?.codex.threadId }),
       });
     }
     if (!pilot) claudeBinding = undefined;
