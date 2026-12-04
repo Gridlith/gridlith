@@ -109,7 +109,8 @@ export function createSession(
           ? threadUrl(item)
           : item?.primaryUrl;
   const draftTargetUrl = (item) =>
-    item?.sourceKind === 'claude-thread' && item.draftUrl !== deliveryUrl(item)
+    (directThread(item) && item.awaitingReply) ||
+    (item?.sourceKind === 'claude-thread' && item.draftUrl !== deliveryUrl(item))
       ? undefined
       : deliveryUrl(item);
   const canCloseTab = (item) => !!macControl && !!focusTarget(item);
