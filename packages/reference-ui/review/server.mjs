@@ -10,6 +10,7 @@ import { createDraftDispatcher, loadDraftWriter } from '../../paperclip/review-d
 import { createAuthoredPrSource } from './authored-prs.mjs';
 import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryChatUrl } from './chat-inventory.mjs';
+import { createClaudeSessionSource } from './claude-session.mjs';
 import { createCodexActivityObserver } from './codex-activity.mjs';
 import { createCodexOpenCatalog } from './codex-open-catalog.mjs';
 import { createCodexThreadSource, openOwner } from './codex-thread.mjs';
@@ -40,6 +41,8 @@ const portfolio =
         createProject,
         authoredPrSource: nativeControls ? createAuthoredPrSource() : undefined,
         createThread: createCodexThreadSource,
+        createClaudeSession: createClaudeSessionSource,
+        onThreadChange: (item) => session.updateThread(item),
         observeCodex: createCodexActivityObserver(),
         readOpenCodex: createCodexOpenCatalog(),
       })

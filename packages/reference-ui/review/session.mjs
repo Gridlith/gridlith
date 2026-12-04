@@ -77,7 +77,7 @@ export function createSession(
     };
     notice = `Answer recorded: ${intent.label}`;
   }
-  const directThread = (item) => item?.sourceKind === 'codex-thread';
+  const directThread = (item) => item?.sourceKind === 'codex-thread' || item?.sourceKind === 'claude-thread';
   const threadUrl = (item) =>
     typeof item.sourceUrl === 'string' &&
     item.sourceUrl.length === 'codex://threads/'.length + 36 &&
@@ -85,17 +85,33 @@ export function createSession(
       ? item.sourceUrl
       : undefined;
   const focusTarget = (item) => {
-    if (item?.cachedOnly) return undefined;
+    if (item?.cachedOnly || item?.sourceKind === 'claude-thread') return undefined;
     if (item?.sourceKind === 'github-authored-pr') return authoredPrTarget(item);
     if (item?.sourceKind === 'chat-inventory') return macControl ? inventoryChatUrl(item) : undefined;
     return directThread(item) ? threadUrl(item) : item?.primaryUrl || item?.sourceUrl;
   };
+  function claudeIdentityUrl(item) {
+    const id = item.threadId;
+    if (
+      typeof id !== 'string' ||
+      id.length !== 36 ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+    )
+      return undefined;
+    return item.id === `claude-code:${id}` ? `claude-code://sessions/${id}` : undefined;
+  }
+  const deliveryUrl = (item) =>
+    item?.sourceKind === 'claude-thread'
+      ? claudeIdentityUrl(item)
+      : item?.sourceKind === 'github-authored-pr'
+        ? undefined
+        : directThread(item)
+          ? threadUrl(item)
+          : item?.primaryUrl;
   const draftTargetUrl = (item) =>
-    item?.sourceKind === 'github-authored-pr'
+    item?.sourceKind === 'claude-thread' && item.draftUrl !== deliveryUrl(item)
       ? undefined
-      : directThread(item)
-        ? threadUrl(item)
-        : item?.primaryUrl;
+      : deliveryUrl(item);
   const canCloseTab = (item) => !!macControl && !!focusTarget(item);
   const selected = () => records.find((item) => item.id === selectedId);
   const identity = (item) => JSON.stringify([item?.id, item?.revision, item?.options]);
@@ -115,7 +131,7 @@ export function createSession(
   }
   const deliveryStatus = new Map();
   const delivered = new Map();
-  const deliveryKey = (item) => JSON.stringify([item.id, draftTargetUrl(item)]);
+  const deliveryKey = (item) => JSON.stringify([item.id, deliveryUrl(item)]);
   const destinationOf = (item, mode) => {
     if (mode === 'thread') return item.threadDestination || item.agentDestination || '';
     return mode === 'comment' ? item.primaryUrl : item.agentDestination || '';
@@ -148,11 +164,7 @@ export function createSession(
     if (local?.status === 'unknown' && status === 'queued') return;
     // A staged edit or a newer intent can coexist with an earlier provider receipt.
     if (local) deliveryStatus.set(key, { ...local, status, message: receipt.message });
-    if (
-      draft?.id === item.id &&
-      draft.url === draftTargetUrl(item) &&
-      draft.requestId === receipt.requestId
-    ) {
+    if (draft?.id === item.id && draft.url === deliveryUrl(item) && draft.requestId === receipt.requestId) {
       draft = { ...draft, status };
       delivered.set(draftKey(draft), status);
     }
@@ -278,11 +290,37 @@ export function createSession(
           canConfirm: status === 'failed',
         };
         notice = message;
+        if (directThread(item)) reconcileThreadReceipt(selected() || item);
       }
     } finally {
       submitting = false;
       changed();
     }
+  }
+  function updateThread(observation) {
+    const prior = records.find((item) => item.id === observation.id && item.sourceKind === 'claude-thread');
+    if (
+      !prior ||
+      !claudeIdentityUrl(prior) ||
+      claudeIdentityUrl(observation) !== claudeIdentityUrl(prior) ||
+      observation.threadDestination !== prior.threadDestination
+    )
+      return;
+    const item = { ...observation, projectId: prior.projectId, projectName: prior.projectName };
+    records = records.map((entry) => (entry === prior ? item : entry));
+    slots = slots.map((entry) => (entry === prior ? item : entry));
+    activeChatCount += Number(isActiveChat(item)) - Number(isActiveChat(prior));
+    reconcileThreadReceipt(item);
+    const latestReceipt = threadReceipt(item);
+    if (selectedId === item.id && latestReceipt && Object.values(threadMessages).includes(notice))
+      notice = latestReceipt.message;
+    if (
+      selectedId === item.id &&
+      ['editing', 'failed'].includes(draft?.status) &&
+      (!draftTargetUrl(item) || item.revision !== draft.revision)
+    )
+      discardDraft();
+    changed();
   }
   function resetQuestion() {
     pending = null;
@@ -614,7 +652,10 @@ export function createSession(
         for (const item of records) reconcileThreadReceipt(item);
         if (
           (draftTarget && draftTargetUrl(selected()) !== draftTarget.url) ||
-          (draft && draftTargetUrl(selected()) !== draft.url)
+          (draft &&
+            (draft.status === 'editing' || draft.status === 'failed'
+              ? draftTargetUrl(selected())
+              : deliveryUrl(selected())) !== draft.url)
         )
           discardDraft();
         else if (
@@ -927,5 +968,5 @@ export function createSession(
     }
     changed();
   }
-  return { frame, refresh, act, updateDraft, cancelRecording };
+  return { frame, refresh, act, updateDraft, updateThread, cancelRecording };
 }
