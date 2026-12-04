@@ -68,12 +68,15 @@ test('authored discovery prioritizes my actions, ignores stale bot comments, and
     pr(9, { mergeable: 'CONFLICTING' }),
     pr(10, { latestOpinionatedReviews: connection([{ state: 'APPROVED' }]), commits: checks(null) }),
     pr(11, { reviewDecision: 'APPROVED', mergeStateStatus: 'BLOCKED' }),
+    pr(12, { mergeStateStatus: 'UNSTABLE', commits: checks('PENDING') }),
+    pr(13, { mergeStateStatus: 'UNSTABLE', commits: checks('EXPECTED'), isDraft: true }),
+    pr(14, { mergeStateStatus: 'UNSTABLE' }),
   ]);
   const snap = await src.listSnapshot();
   assert.equal(snap.unavailable, false);
   const item = (n) => snap.items.find((x) => x.id === `github-pr:node-${n}`);
   assert.deepEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => item(n).prState),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((n) => item(n).prState),
     [
       'waiting',
       'merge',
@@ -86,8 +89,13 @@ test('authored discovery prioritizes my actions, ignores stale bot comments, and
       'action',
       'merge',
       'action',
+      'running',
+      'draft',
+      'action',
     ],
   );
+  assert.match(item(12).text, /Waiting for checks/);
+  assert.match(item(14).text, /Inspect check results/);
   assert.deepEqual(
     snap.items.map((x) => x.queueOrder),
     snap.items.map((x) => x.queueOrder).sort((a, b) => a - b),
