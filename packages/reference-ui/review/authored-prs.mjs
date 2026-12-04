@@ -120,6 +120,7 @@ export function createAuthoredPrSource({ graphql = githubQuery, now = Date.now, 
     last = snapshot([]);
   async function refresh() {
     const completedIds = [];
+    const refreshedIds = new Set();
     let unavailable = false;
     try {
       const result = await graphql('query Viewer { viewer { login } }');
@@ -150,6 +151,7 @@ export function createAuthoredPrSource({ graphql = githubQuery, now = Date.now, 
               const finding = await hasBugbotFinding(graphql, pr);
               const review = await effectiveReview(graphql, pr);
               cache.set(id, pad(pr, ...classify(pr, review, finding)));
+              refreshedIds.add(id);
             } catch (error) {
               if (error.limited) throw error;
               unavailable = true;
@@ -165,7 +167,9 @@ export function createAuthoredPrSource({ graphql = githubQuery, now = Date.now, 
     } catch (error) {
       unavailable = true;
       if (error.limited) backoffUntil = now() + 300000;
-      for (const [id, item] of cache) cache.set(id, stale(item));
+      for (const [id, item] of cache) {
+        if (!refreshedIds.has(id)) cache.set(id, stale(item));
+      }
     }
     until = now() + intervalMs;
     last = snapshot(cache.values(), completedIds, unavailable);
