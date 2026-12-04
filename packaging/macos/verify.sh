@@ -5,7 +5,8 @@ if [[ $# != 1 ]]; then
   echo 'Usage: verify.sh /path/to/Gridlith.pkg' >&2
   exit 2
 fi
-"$(dirname "$0")/verify-local-storage.sh"
+here=$(cd "$(dirname "$0")" && pwd)
+"$here/verify-local-storage.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 pkgutil --expand-full "$1" "$scratch/expanded"
@@ -19,6 +20,17 @@ for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/b
   [[ $(lipo -archs "$binary") == arm64 ]]
 done
 [[ $("$resources/bin/node" -p 'process.version') == v22.23.1 ]]
+concord="$resources/runtime/node_modules/@concord-ai/concord-mcp"
+addon="$concord/node_modules/better-sqlite3/prebuilds/darwin-arm64.node"
+[[ $(lipo -archs "$addon") == arm64 ]]
+codesign --verify --strict "$addon"
+for license in Concord better-sqlite3 node-addon-api Zod; do
+  test -s "$resources/licenses/$license-LICENSE"
+done
+(
+  cd "$resources/runtime"
+  "$resources/bin/node" --input-type=module < "$here/verify-concord.mjs"
+)
 test -s "$resources/licenses/Node-LICENSE"
 test -s "$resources/licenses/LICENSE"
 test -s "$resources/licenses/NOTICE"
