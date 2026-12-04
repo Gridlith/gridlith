@@ -70,7 +70,7 @@ On the project-wide board, open the shared project row and select the Codex or C
 
 Use an already registered Codex thread and a dedicated local Claude Code pilot conversation. The Claude session runs in its own private working directory with tools disabled. The Mac must be awake and signed in to the local clients. Focus on an enrolled Codex pad uses its native window; Claude replies go to the enrolled session through the local CLI. Imported conversations outside this enrollment retain their existing board behavior.
 
-Concord keeps confirmations and correlated replies on this Mac, scoped to the enrolled project and local viewer. The Claude receiver resumes the dedicated session. The Codex receiver uses the exact thread ID and checks which process owns it. It can wake an idle, released session. When another owner still holds the chat, Gridlith waits for a verified delivery path. Each session accepts one outstanding request at a time.
+Concord keeps confirmations and correlated replies on this Mac, scoped to the enrolled project and local viewer. The Claude receiver resumes the dedicated session. The Codex receiver uses the exact thread ID and checks which process owns it. An existing native owner can pick up the queued input itself. For an idle, released session Gridlith can resume that same thread automatically. Each session accepts one outstanding request at a time.
 
 ### Grouped desktop chats
 
