@@ -91,7 +91,13 @@ function state(repos, row, sessionId, agent) {
     repos.agentMessages.markFailed(row.mid, 'expired', 'The confirmed message expired before dispatch.');
     repos.db.prepare("update gridlith_intents set status='not-sent' where nonce=?").run(row.nonce);
   }
-  const base = { requestId: row.nonce, status, ...(row.turn && { turnId: row.turn }) };
+  const base = {
+    requestId: row.nonce,
+    status,
+    wordingHash: hash(msg.content),
+    submittedAt: msg.createdAt,
+    ...(row.turn && { turnId: row.turn }),
+  };
   if (status === 'replied') {
     const reply = repos.agentMessages.getByIdempotency(agent, `reply-${row.nonce}`);
     if (
