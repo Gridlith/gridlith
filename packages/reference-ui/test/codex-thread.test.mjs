@@ -144,3 +144,77 @@ test('explicit waiting flags mark the enrolled chat for attention', {
   assert.equal(intent.item.status, 'blocked');
   assert.equal(intent.item.needsAttention, true);
 });
+test('a reopened pad retains its durable reply until a verified later native turn supplies visible text', {
+  skip: !process.getuid,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gridlith-codex-pad-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const threadId = randomUUID(),
+    answerTurn = '01900000-0002-7000-8000-000000000001',
+    nextTurn = '01900000-0003-7000-8000-000000000002',
+    priorTurn = '01900000-0001-7000-8000-000000000003';
+  const reply = {
+    status: 'replied',
+    requestId: randomUUID(),
+    turnId: answerTurn,
+    replyText: 'Verified durable answer',
+    repliedAt: '2026-01-03T12:00:00Z',
+  };
+  let connection = 'offline',
+    turnId = priorTurn,
+    nativeText = 'Previous native progress',
+    time = Date.parse('2026-01-02T12:00:00Z');
+  const snapshot = async () => {
+    // Reconstruct from the persisted receipt each time. No selected draft or renderer state survives.
+    const source = createCodexThreadSource(
+      { threadId, title: 'Sample' },
+      {
+        root,
+        pilotThreadId: threadId,
+        concordRoute: { latest: async () => reply },
+        readHandoff: async () => ({ threadId, text: 'Older handoff' }),
+        observeRollout: async () => ({
+          activity: 'idle',
+          text: nativeText,
+          textTurnId: turnId,
+          textAtMs: time,
+        }),
+        connect: async () => {
+          if (connection === 'offline') throw Error('offline');
+          return {
+            close() {},
+            async rpc(m) {
+              if (m === 'thread/read') return { thread: { id: threadId, status: { type: connection } } };
+              if (m === 'thread/turns/list') return { data: [{ id: turnId }] };
+              if (m === 'thread/items/list')
+                return {
+                  data: [{ turnId, completedAtMs: time, item: { type: 'agentMessage', text: nativeText } }],
+                };
+              throw Error('unexpected RPC');
+            },
+          };
+        },
+      },
+    );
+    return (await source.listSnapshot()).items[0];
+  };
+  assert.equal((await snapshot()).text, reply.replyText);
+  for (const kind of ['idle', 'notLoaded']) {
+    connection = kind;
+    turnId = priorTurn;
+    time = Date.parse('2026-01-02T12:00:00Z');
+    assert.equal((await snapshot()).text, reply.replyText);
+    turnId = answerTurn;
+    nativeText = 'Earlier draft input';
+    assert.equal((await snapshot()).text, reply.replyText);
+    turnId = nextTurn;
+    nativeText = 'New independent follow-up';
+    assert.equal((await snapshot()).text, nativeText);
+    assert.equal((await snapshot()).deliveryReceipt.replyText, reply.replyText);
+    turnId = randomUUID();
+    time = Date.parse('2026-01-04T12:00:00Z');
+    assert.equal((await snapshot()).text, nativeText);
+  }
+  connection = 'offline';
+  assert.equal((await snapshot()).text, reply.replyText);
+});

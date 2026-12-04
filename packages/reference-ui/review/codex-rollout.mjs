@@ -63,6 +63,8 @@ export async function readPilotRollout(
     let activity,
       turnId,
       text,
+      textTurnId,
+      textAtMs,
       lastObserved = 0;
     for (const line of rows) {
       if (!line) continue;
@@ -82,8 +84,11 @@ export async function readPilotRollout(
         ) {
           turnId = payload.turn_id;
           activity = 'idle';
-          if (typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim())
+          if (typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim()) {
             text = payload.last_agent_message.slice(0, 16000);
+            textTurnId = turnId;
+            textAtMs = time;
+          }
         }
       }
       if (
@@ -100,11 +105,15 @@ export async function readPilotRollout(
           .map((p) => p.text)
           .join('\n')
           .trim();
-        if (display) text = display.slice(0, 16000);
+        if (display) {
+          text = display.slice(0, 16000);
+          textTurnId = turnId;
+          textAtMs = time;
+        }
       }
     }
     if (activity === 'working' && now() - lastObserved > 120000) activity = undefined;
-    return { activity, text };
+    return { activity, text, ...(text && { textAtMs, textTurnId }) };
   } catch {
     // Parse errors may contain private content. Return no evidence across the boundary.
     return undefined;

@@ -206,7 +206,7 @@ async function lastTurn(rpc, threadId) {
 }
 async function latestText(rpc, threadId) {
   const turn = await lastTurn(rpc, threadId);
-  if (!uuid.test(turn?.id)) return '';
+  if (!uuid.test(turn?.id)) return;
   const page = await rpc('thread/items/list', {
     threadId,
     turnId: turn.id,
@@ -217,23 +217,50 @@ async function latestText(rpc, threadId) {
   for (const entry of page.data ?? []) {
     if (entry.turnId !== turn.id) continue;
     const item = entry.item;
+    const observed = {
+      textTurnId: turn.id,
+      textAtMs:
+        entry.completedAtMs ??
+        entry.startedAtMs ??
+        item?.completedAtMs ??
+        item?.startedAtMs ??
+        (typeof turn.startedAt === 'number' ? turn.startedAt * 1000 : undefined),
+    };
     if (
       item?.type === 'agentMessage' &&
       !item.moderation?.moderated &&
       typeof item.text === 'string' &&
       item.text.trim()
     )
-      return item.text.slice(0, 16000);
+      return { ...observed, text: item.text.slice(0, 16000) };
     if (item?.type === 'userMessage' && Array.isArray(item.content)) {
       const text = item.content
         .filter((p) => p.type === 'text' && typeof p.text === 'string')
         .map((p) => p.text)
         .join('\n')
         .trim();
-      if (text) return text.slice(0, 16000);
+      if (text) return { ...observed, text: text.slice(0, 16000) };
     }
   }
-  return '';
+}
+function turnTime(id) {
+  // Native turn UUIDv7s encode their creation millisecond. Never sort arbitrary UUIDs.
+  return uuid.test(id) && id[14] === '7' ? Number.parseInt(id.slice(0, 8) + id.slice(9, 13), 16) : NaN;
+}
+function padText(native, receipt) {
+  if (receipt?.status !== 'replied' || !receipt.replyText) return native?.text;
+  if (native?.text) {
+    const nativeTime = turnTime(native.textTurnId),
+      answeredTime = turnTime(receipt.turnId);
+    if (
+      nativeTime > answeredTime ||
+      (Number.isFinite(native.textAtMs) &&
+        native.textAtMs > Date.parse(receipt.repliedAt) &&
+        !(nativeTime < answeredTime))
+    )
+      return native.text;
+  }
+  return receipt.replyText;
 }
 async function ownedDelivery(rpc, threadId) {
   const thread = await threadInfo(rpc, threadId);
@@ -288,7 +315,7 @@ export function createCodexThreadSource(
     });
   return {
     async listSnapshot() {
-      let owner, text, activity, nativeReceipt;
+      let owner, native, activity, nativeReceipt;
       try {
         owner = await connect();
         const thread = await threadInfo(owner.rpc, threadId);
@@ -297,23 +324,24 @@ export function createCodexThreadSource(
         if (pilotThreadId === threadId && thread.status?.type === 'notLoaded') {
           const persisted = await observeRollout(thread, threadId);
           activity = persisted?.activity;
-          text = persisted?.text;
+          if (persisted?.text) native = persisted;
         }
-        text ||= await latestText(owner.rpc, threadId).catch(() => null);
+        native ||= await latestText(owner.rpc, threadId).catch(() => null);
       } catch {
       } finally {
         owner?.close();
       }
+      const dir = await directory(root, threadId);
+      const latest =
+        (pilotRoute && (nativeReceipt || (await pilotRoute.latest()))) ||
+        (await records(dir, threadId)).at(-1);
+      let text = padText(native, latest);
       if (!text && readHandoff) {
         const h = await readHandoff(threadId);
         if (h && (!h.threadId || h.threadId === threadId) && typeof h.text === 'string')
           text = h.text.slice(0, 16000);
       }
       text ||= 'Registered chat. Dictate a message to continue this conversation.';
-      const dir = await directory(root, threadId);
-      const latest =
-        (pilotRoute && (nativeReceipt || (await pilotRoute.latest()))) ||
-        (await records(dir, threadId)).at(-1);
       const item = {
         id,
         threadId,
