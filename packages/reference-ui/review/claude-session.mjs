@@ -12,7 +12,7 @@ const refusal = () =>
     code: 'DRAFT_NOT_SENT',
   });
 const digest = (...fields) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
-function withJournal(home, action) {
+function privateJournalPath(home) {
   const dir = join(home, 'Library', 'Application Support', 'Gridlith', 'claude-delivery');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const info = lstatSync(dir);
@@ -31,6 +31,9 @@ function withJournal(home, action) {
   } finally {
     closeSync(fd);
   }
+  return path;
+}
+function withJournal(path, action) {
   const db = new DatabaseSync(path);
   try {
     db.exec(`PRAGMA busy_timeout=2000;
@@ -74,7 +77,14 @@ function receipt(home, row) {
 
 export function createClaudeSessionSource(
   { sessionId, title, cwd },
-  { home = homedir(), observe = readTurn, start = startClaude, onStatusChange = () => {} } = {},
+  {
+    home = homedir(),
+    platform = process.platform,
+    journalPath = privateJournalPath,
+    observe = readTurn,
+    start = startClaude,
+    onStatusChange = () => {},
+  } = {},
 ) {
   if (
     typeof sessionId !== 'string' ||
@@ -90,6 +100,8 @@ export function createClaudeSessionSource(
     projectId = `claude-project:${sessionId}`;
   const url = `claude-code://sessions/${sessionId}`,
     destination = `${title} · Claude Code session ${sessionId}`;
+  const journal = (action) => withJournal(journalPath(home), action);
+  const supported = platform === 'darwin';
   const revision = (turn) => digest(sessionId, title, turn?.id);
   const notify = () => {
     try {
@@ -98,11 +110,11 @@ export function createClaudeSessionSource(
   };
   return {
     async listSnapshot() {
-      const row = withJournal(home, (db) => latest(db, sessionId));
+      const row = supported ? journal((db) => latest(db, sessionId)) : undefined;
       const deliveryReceipt = receipt(home, row);
       let turn;
       try {
-        turn = await observe(home, sessionId);
+        if (supported) turn = await observe(home, sessionId);
       } catch {}
       const status =
         deliveryReceipt?.status === 'queued'
@@ -110,7 +122,9 @@ export function createClaudeSessionSource(
           : row?.status === 'sending' || !turn?.idle
             ? 'stale'
             : 'idle';
-      const text = turn?.text || 'Enrolled Claude session. Latest message unavailable.';
+      const text = supported
+        ? turn?.text || 'Enrolled Claude session. Latest message unavailable.'
+        : 'The enrolled Claude session is available on its Mac.';
       return {
         projects: [{ id: projectId, name: title }],
         completedIds: [],
@@ -139,6 +153,7 @@ export function createClaudeSessionSource(
     },
     async dispatchDraft({ mode, item, text, requestId }) {
       if (
+        !supported ||
         mode !== 'thread' ||
         item?.sourceKind !== 'claude-thread' ||
         item?.id !== id ||
@@ -157,7 +172,7 @@ export function createClaudeSessionSource(
         throw refusal();
       const fingerprint = digest(destination, text);
       const turn = await observe(home, sessionId).catch(() => null);
-      const result = withJournal(home, (db) => {
+      const result = journal((db) => {
         db.exec('BEGIN IMMEDIATE');
         try {
           const prior = db
@@ -185,7 +200,7 @@ export function createClaudeSessionSource(
       const runKey = key(home, { session: sessionId, nonce: requestId });
       const finish = (status) => {
         try {
-          withJournal(home, (db) =>
+          journal((db) =>
             db
               .prepare("UPDATE receipts SET status=? WHERE session=? AND nonce=? AND status='sending'")
               .run(status, sessionId, requestId),
@@ -205,7 +220,7 @@ export function createClaudeSessionSource(
             () => finish('unknown'),
           )
           .catch(() => {});
-        withJournal(home, (db) =>
+        journal((db) =>
           db
             .prepare('UPDATE receipts SET child=? WHERE session=? AND nonce=?')
             .run(child.pid ?? null, sessionId, requestId),

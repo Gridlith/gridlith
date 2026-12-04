@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,17 +35,46 @@ async function fixture(t) {
   await writeFile(transcript, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   return { home, enrollment, record, transcript, turn };
 }
-test('enrollment requires the isolated cwd and exact top-level transcript before enabling a destination', async (t) => {
-  const { home, enrollment, record, transcript } = await fixture(t);
-  assert.throws(() => createClaudeSessionSource({ ...enrollment, cwd: home }, { home }));
-  const source = createClaudeSessionSource(enrollment, { home });
-  assert.equal((await source.listSnapshot()).items[0].status, 'idle');
-  await writeFile(transcript, JSON.stringify({ ...record, cwd: dirname(enrollment.cwd) }));
-  const pad = (await source.listSnapshot()).items[0];
-  assert.equal(pad.status, 'stale');
-  assert.equal(pad.draftUrl, undefined);
-  await assert.rejects(readTurn(home, enrollment.sessionId));
+const posixOnly = { skip: process.platform === 'win32' && 'requires POSIX ownership and file permissions' };
+test('unsupported hosts render a stale read-only pad and refuse even a forged confirmed send', async (t) => {
+  const { home, enrollment } = await fixture(t);
+  const source = createClaudeSessionSource(enrollment, {
+    home,
+    platform: process.platform === 'darwin' ? 'win32' : process.platform,
+    observe: () => assert.fail('observed unsupported session'),
+    start: () => assert.fail('started unsupported session'),
+  });
+  const item = (await source.listSnapshot()).items[0];
+  assert.equal(item.status, 'stale');
+  assert.equal(item.draftUrl, undefined);
+  await assert.rejects(
+    source.dispatchDraft({
+      mode: 'thread',
+      item: { ...item, draftUrl: `claude-code://sessions/${enrollment.sessionId}` },
+      text: 'Example',
+      requestId: randomUUID(),
+    }),
+    { code: 'DRAFT_NOT_SENT' },
+  );
+  await assert.rejects(stat(join(home, 'Library', 'Application Support', 'Gridlith', 'claude-delivery')), {
+    code: 'ENOENT',
+  });
 });
+test(
+  'enrollment requires the isolated cwd and exact top-level transcript before enabling a destination',
+  posixOnly,
+  async (t) => {
+    const { home, enrollment, record, transcript } = await fixture(t);
+    assert.throws(() => createClaudeSessionSource({ ...enrollment, cwd: home }, { home }));
+    const source = createClaudeSessionSource(enrollment, { home, platform: 'darwin' });
+    assert.equal((await source.listSnapshot()).items[0].status, 'idle');
+    await writeFile(transcript, JSON.stringify({ ...record, cwd: dirname(enrollment.cwd) }));
+    const pad = (await source.listSnapshot()).items[0];
+    assert.equal(pad.status, 'stale');
+    assert.equal(pad.draftUrl, undefined);
+    await assert.rejects(readTurn(home, enrollment.sessionId));
+  },
+);
 test('concurrent confirmations run once and bind exact wording, session, revision and destination; receipts survive reopen', async (t) => {
   const { home, enrollment } = await fixture(t);
   let resolve,
@@ -53,6 +82,9 @@ test('concurrent confirmations run once and bind exact wording, session, revisio
   const events = [];
   const opts = {
     home,
+    platform: 'darwin',
+    observe: async () => ({ idle: true, id: 'fixture', text: 'Example' }),
+    journalPath: () => join(home, 'receipts.sqlite'),
     onStatusChange() {
       events.push('changed');
     },
@@ -98,14 +130,15 @@ test('a replaced host reports an abandoned send as unknown and never replays it'
   const { home, enrollment } = await fixture(t);
   const src = createClaudeSessionSource(enrollment, {
     home,
+    platform: 'darwin',
+    observe: async () => ({ idle: true, id: 'fixture', text: 'Example' }),
+    journalPath: () => join(home, 'receipts.sqlite'),
     start() {
       throw Error('must not launch');
     },
   });
   await src.listSnapshot();
-  const db = new DatabaseSync(
-    join(home, 'Library', 'Application Support', 'Gridlith', 'claude-delivery', 'receipts.sqlite'),
-  );
+  const db = new DatabaseSync(join(home, 'receipts.sqlite'));
   const nonce = randomUUID();
   db.prepare(
     "INSERT INTO receipts (session,nonce,fingerprint,status,owner,child) VALUES(?,?,?,'sending',?,NULL)",
@@ -116,7 +149,9 @@ test('a replaced host reports an abandoned send as unknown and never replays it'
   assert.deepEqual(row.deliveryReceipt, { status: 'unknown', requestId: nonce });
   assert.equal(row.draftUrl, undefined);
 });
-test('CLI receives only the exact stdin message, enrolled UUID and restricted options, and requires a matching final result', async (t) => {
+test('CLI receives only the exact stdin message, enrolled UUID and restricted options, and requires a matching final result', {
+  skip: process.platform === 'win32' && 'requires a POSIX shebang executable',
+}, async (t) => {
   const { home, enrollment } = await fixture(t);
   const file = join(home, '.local', 'bin', 'claude');
   await mkdir(dirname(file), { recursive: true });
