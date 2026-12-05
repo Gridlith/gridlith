@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -214,4 +216,40 @@ test('completed Claude runs without text release the pad and never repeat on rec
     assert.equal(await route().claim(), null);
   }
   assert.equal(starts, 4);
+});
+
+test('a second receiver can take the session wake lock after process exit', {
+  skip: !process.getuid,
+}, async (t) => {
+  const { home, config } = await fixture(t);
+  const options = { ...config, kind: 'codex' };
+  const route = createConcordRoute(options, { home });
+  const moduleUrl = new URL('../review/concord-route.mjs', import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+      import { createConcordRoute } from ${JSON.stringify(moduleUrl)};
+      const route = () => createConcordRoute(${JSON.stringify(options)}, {home: ${JSON.stringify(home)}});
+      const release = route().acquireWakeLock();
+      process.send(typeof release === 'function' && route().acquireWakeLock() === null);
+      process.on('message', () => process.exit(0));
+    `,
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+  const exit = once(child, 'exit');
+  const [acquired] = await Promise.race([once(child, 'message'), exit]);
+  assert.equal(acquired, true);
+  assert.equal(route.acquireWakeLock(), null);
+  child.send('exit');
+  await exit;
+  const release = route.acquireWakeLock();
+  assert.equal(typeof release, 'function');
+  release();
 });

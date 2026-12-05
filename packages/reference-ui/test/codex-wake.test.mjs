@@ -40,6 +40,13 @@ function fixture() {
     observeRollout: async () => ({ activity: state.external }),
     writerClosed: async () => !state.writerHeld,
     concordRoute: {
+      acquireWakeLock() {
+        if (state.waking) return null;
+        state.waking = true;
+        return () => {
+          state.waking = false;
+        };
+      },
       latest: async () => ({
         ...state.receipt,
         wordingHash: createHash('sha256').update(text).digest('hex'),
@@ -198,3 +205,42 @@ test('a later native edit under the original client ID cannot wake or answer for
   ];
   assert.equal((await advance()).status, 'unknown');
 });
+
+for (const method of ['thread/resume', 'thread/queue/start']) {
+  test(`overlapping dispatch and refresh issue just one ${method} for a queued input`, async () => {
+    const { advance, state, ctx, requestId } = fixture();
+    let entered, finish;
+    const atWake = new Promise((done) => {
+      entered = done;
+    });
+    const allowWake = new Promise((done) => {
+      finish = done;
+    });
+    const rpc = ctx.rpc;
+    ctx.rpc = async (m, params) => {
+      if (m === method) {
+        state.calls.push([m, params]);
+        entered();
+        await allowWake;
+        state.queue = [];
+        return { thread: { id: ctx.threadId } };
+      }
+      const result = await rpc(m, params);
+      if (m === 'thread/queue/add' && method === 'thread/queue/start') state.loaded = true;
+      return result;
+    };
+    const dispatch = advance();
+    await atWake;
+    const refresh = await advanceCodexWake({ ...ctx, concordRoute: { ...ctx.concordRoute } });
+    assert.equal(refresh.status, 'queued');
+    finish();
+    await dispatch;
+    state.items = [
+      { type: 'agentMessage', phase: 'final_answer', text: 'Recovered answer' },
+      { type: 'userMessage', clientId: requestId },
+    ];
+    assert.equal((await advance()).replyText, 'Recovered answer');
+    assert.equal(state.calls.filter(([m]) => m === method).length, 1);
+    assert.equal(state.calls.filter(([m]) => m === 'thread/queue/add').length, 1);
+  });
+}

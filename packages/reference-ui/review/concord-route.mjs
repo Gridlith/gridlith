@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const isId = (x) => typeof x === 'string' && uuid.test(x);
@@ -23,7 +24,7 @@ async function loadRuntime() {
   return runtime;
 }
 
-function databasePath(home, scope) {
+function databasePath(home, scope, filename = 'concord.db') {
   if (typeof process.getuid !== 'function') throw Error('Private Concord storage unavailable.');
   let dir = home;
   if (realpathSync(dir) !== dir) throw Error('Private Concord home unavailable.');
@@ -45,7 +46,7 @@ function databasePath(home, scope) {
     if (!stat.isDirectory() || stat.uid !== process.getuid() || (i >= 2 && stat.mode & 0o077))
       throw Error('Private Concord store unavailable.');
   }
-  const path = join(dir, 'concord.db');
+  const path = join(dir, filename);
   for (const suffix of ['-wal', '-shm', '-journal']) {
     const stat = lstatSync(path + suffix, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077))
@@ -79,6 +80,7 @@ function verify(repos, row, sessionId, agent) {
   return msg;
 }
 const active = new Set();
+const wakeLocks = new Set();
 function state(repos, row, sessionId, agent) {
   const msg = verify(repos, row, sessionId, agent);
   let status = row.status;
@@ -145,6 +147,27 @@ export function createConcordRoute(
     }
   }
   return {
+    acquireWakeLock() {
+      // Use a separate SQLite lock so native I/O never occupies the intent journal.
+      // Closing the handle or exiting the receiver releases the OS lock immediately.
+      const filename = `codex-wake-${sessionId.toLowerCase()}.db`;
+      const key = JSON.stringify([home, scope, filename]);
+      // A second local open/close of this file could release process-owned POSIX locks.
+      if (wakeLocks.has(key)) return null;
+      const lock = new DatabaseSync(databasePath(home, scope, filename));
+      try {
+        lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+        wakeLocks.add(key);
+        return () => {
+          lock.close();
+          wakeLocks.delete(key);
+        };
+      } catch (error) {
+        lock.close();
+        if (error.errcode === 5) return null; // SQLITE_BUSY: another receiver is waking this session.
+        throw error;
+      }
+    },
     async submit({ requestId, text: wording, destination, revision }) {
       if (!isId(requestId) || !text(wording, 12288) || !text(destination, 1024) || !text(revision, 1024))
         throw refused();

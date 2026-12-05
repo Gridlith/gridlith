@@ -149,6 +149,16 @@ async function idleWithoutWriter(thread, id, observeRollout, writerClosed) {
 
 // A claimed prompt might already be in the native queue after a process exit.
 async function resumeQueued(ctx, receipt) {
+  const release = ctx.concordRoute.acquireWakeLock();
+  if (!release) return { requestId: receipt.requestId, status: 'queued' };
+  try {
+    return await inspectQueued(ctx, receipt);
+  } finally {
+    release();
+  }
+}
+
+async function inspectQueued(ctx, receipt) {
   const { rpc, threadId, threadInfo, observeRollout, writerClosed } = ctx;
   const q = await rpc('thread/queue/list', { threadId, limit: 2 });
   const item = q.data?.find((entry) => entry.clientUserMessageId === receipt.requestId && uuid(entry.id));
