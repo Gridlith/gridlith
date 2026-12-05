@@ -35,6 +35,19 @@ function fixture(t) {
     git(['commit', '-qm', message], overrides);
     return git(['rev-parse', 'HEAD']);
   }
+  // Adds a placeholder signature header: the review checks for one, while
+  // GitHub's branch rules verify the signature itself.
+  function signedCommit(message, content, overrides = {}) {
+    const id = commit(message, content, overrides);
+    const raw = git(['cat-file', 'commit', id]);
+    const split = raw.indexOf('\n\n');
+    const signature = 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n placeholder\n -----END PGP SIGNATURE-----';
+    const header = `${raw.slice(0, split)}\n${signature}`;
+    writeFileSync(join(cwd, 'signed.commit'), `${header}${raw.slice(split)}\n`);
+    const signed = git(['hash-object', '-t', 'commit', '-w', 'signed.commit']);
+    git(['reset', '-q', '--soft', signed]);
+    return signed;
+  }
   function run(args, overrides = {}) {
     return spawnSync(process.execPath, [script, ...args], {
       cwd,
@@ -53,7 +66,7 @@ function fixture(t) {
     writeFileSync(join(cwd, 'event.json'), JSON.stringify({ pull_request: pr }));
     return run(['private', base, head, 'event.json'], { GRIDLITH_DENYLIST: terms });
   }
-  return { commit, run, review };
+  return { commit, signedCommit, run, review };
 }
 
 const signedOff = `Sample change\n\nSigned-off-by: Sample Author <${email}>`;
@@ -74,6 +87,44 @@ test('DCO checks the root, the proposed range and matching trailers', (t) => {
     'five',
   );
   assert.equal(run(['commits', fourth, fifth]).status, 1);
+});
+
+test('DCO requires the author name on a signed GitHub root commit', (t) => {
+  const { signedCommit, run } = fixture(t);
+  const root = signedCommit(signedOff, 'first file', {
+    GIT_AUTHOR_NAME: 'Profile Name',
+    GIT_COMMITTER_NAME: 'GitHub',
+    GIT_COMMITTER_EMAIL: 'noreply@github.com',
+  });
+  const result = run(['commits', zero, root]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /expected a DCO trailer matching the author/);
+});
+
+test('DCO accepts a GitHub squash whose profile name differs from the trailer', (t) => {
+  const { commit, signedCommit, run } = fixture(t);
+  const first = commit(signedOff, 'one');
+  const profile = {
+    GIT_AUTHOR_NAME: 'Profile Name',
+    GIT_COMMITTER_NAME: 'GitHub',
+    GIT_COMMITTER_EMAIL: 'noreply@github.com',
+  };
+  const squash = signedCommit(signedOff, 'two', profile);
+  assert.equal(run(['commits', first, squash]).status, 0);
+  const unsignedSquash = commit(signedOff, 'two-unsigned', profile);
+  assert.equal(run(['commits', squash, unsignedSquash]).status, 1);
+  const otherCommitter = signedCommit(signedOff, 'two-other', { ...profile, GIT_COMMITTER_NAME: 'Someone' });
+  assert.equal(run(['commits', squash, otherCommitter]).status, 1);
+  const local = commit(signedOff, 'three', { GIT_AUTHOR_NAME: 'Profile Name' });
+  assert.equal(run(['commits', squash, local]).status, 1);
+  const otherEmail = signedCommit(
+    'Squash\n\nSigned-off-by: Sample Author <456+other@users.noreply.github.com>',
+    'four',
+    profile,
+  );
+  assert.equal(run(['commits', local, otherEmail]).status, 1);
+  const unsigned = signedCommit('Squash without a trailer', 'five', profile);
+  assert.equal(run(['commits', otherEmail, unsigned]).status, 1);
 });
 
 test('private scan fails closed and never prints a matched phrase', (t) => {

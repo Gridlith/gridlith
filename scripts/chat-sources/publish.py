@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Combine complete source snapshots for one local portfolio."""
+from contextlib import contextmanager
+import fcntl
 import argparse
 import json
 import os
@@ -14,11 +16,13 @@ SOURCES = {"grok-bot", "claude-desktop", "claude-code"}
 
 
 def private_json(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, encoding="utf-8") as handle:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("Expected an owner-only metadata file")
+        if info.st_size > 32 * 1024 * 1024:
+            raise ValueError("Metadata exceeds the supported size")
         return json.load(handle)
 
 
@@ -28,6 +32,11 @@ def group_metadata(value):
 
 def chat_metadata(chat, fresh):
     row = {key: chat[key] for key in ("id", "source", "title", "updatedAt", "state")}
+    if fresh and chat.get("open") is True and (row["source"] == "claude-code" or
+            (row["source"] == "grok-bot" and row["state"] == "attention")):
+        row["open"] = True
+    if fresh and chat.get("open") is False and row["source"] in ("claude-code", "grok-bot"):
+        row["open"] = False
     if not fresh:
         row["state"] = "stale"
     if chat.get("priority") in ("regular", "high"):
@@ -47,19 +56,35 @@ def chat_metadata(chat, fresh):
     return row
 
 
-def publish(directory, fragments):
+@contextmanager
+def locked_directory(directory):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Expected an owner-only Gridlith directory")
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def publish(directory, fragments):
+    with locked_directory(directory):
+        publish_locked(directory, fragments)
+
+
+def publish_locked(directory, fragments):
     portfolio = private_json(directory / "portfolio.json")
     scope = {key: portfolio[key] for key in ("origin", "companyId", "projectId", "userId")}
     now = datetime.now(timezone.utc)
-    chats, bindings = [], []
+    chats, bindings, times = [], [], {}
     for source, path in fragments.items():
         snapshot = private_json(path)
         if snapshot["version"] != 1 or snapshot["scope"] != scope:
             raise ValueError("Source portfolio mismatch")
         observed = datetime.fromisoformat(snapshot["observedAt"].replace("Z", "+00:00"))
+        times[source] = snapshot["observedAt"]
         fresh = -timedelta(minutes=1) <= now - observed <= timedelta(minutes=15)
         ids = set()
         for chat in snapshot["chats"]:
@@ -74,7 +99,12 @@ def publish(directory, fragments):
             if "workstream" in binding:
                 entry["workstream"] = group_metadata(binding["workstream"])
             bindings.append(entry)
-    output = {"version": 1, "scope": scope, "observedAt": now.isoformat(), "chats": chats, "bindings": bindings}
+    output = {"version": 1, "scope": scope, "observedAt": now.isoformat(), "sourceObservedAt": times, "chats": chats, "bindings": bindings}
+    write_snapshot(directory, output)
+    print(f"Published {len(chats)} chats")
+
+
+def write_snapshot(directory, output):
     scripts = Path(__file__).resolve().parent
     bundled_node = scripts.parent / "bin/node"
     if bundled_node.is_file():
@@ -92,7 +122,6 @@ def publish(directory, fragments):
         os.replace(temp, directory / "external-chats.json")
     finally:
         temp.unlink(missing_ok=True)
-    print(f"Published {len(chats)} chats")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import {
   inventorySnapshot,
   loadChatInventory,
   loadExternalInventory,
+  withActivity,
 } from './chat-inventory.mjs';
 
 const keys = ['origin', 'companyId', 'projectId', 'userId'];
@@ -183,15 +184,98 @@ export function portfolioStore(
     add,
     readHandoff,
     loadExternalInventory: () => loadExternalInventory(config, dir),
-    loadInventory: async (threads = []) => {
+    loadInventory: async (threads = [], force = false) => {
       const snapshot = await loadChatInventory(config, dir);
-      return refreshCatalog ? refreshCatalog(snapshot, threads) : snapshot;
+      return refreshCatalog ? refreshCatalog(snapshot, threads, force) : snapshot;
     },
   };
 }
 
-export function createPortfolio(config, { store, createProject, createThread, observeCodex }) {
+export function createPortfolio(
+  config,
+  { store, createProject, createThread, observeCodex, readOpenCodex, now = Date.now },
+) {
   const uncertainReceipts = new Map();
+  let openOwner,
+    lastOpen,
+    latestOpen,
+    nextOpenPoll = 0;
+  async function withOpenCatalog(raw, registrations, projects, force) {
+    const snapshot = inventorySnapshot(raw, projects, registrations, now());
+    const owner = raw?.syncThreadId;
+    if (
+      !threadId.test(owner) ||
+      !registrations.some((thread) => thread.threadId === owner) ||
+      !readOpenCodex
+    ) {
+      openOwner = lastOpen = latestOpen = undefined;
+      return snapshot;
+    }
+    if (owner !== openOwner) {
+      openOwner = owner;
+      lastOpen = latestOpen = undefined;
+      nextOpenPoll = 0;
+    }
+    if (force || now() >= nextOpenPoll) {
+      nextOpenPoll = now() + 15000;
+      latestOpen = null;
+      try {
+        const result = await readOpenCodex();
+        if (result?.chats.every((chat) => chat.source === 'codex' && chat.open === true)) {
+          const native = inventorySnapshot(
+            { ...raw, sourceObservedAt: undefined, activityDisconnected: false, ...result },
+            projects,
+            registrations,
+            now(),
+          );
+          latestOpen = new Set(result.chats.map((chat) => chat.id));
+          lastOpen = { snapshot: native, observedAt: result.observedAt };
+        }
+      } catch {
+        // A failed ownership or metadata observation never asserts a closed chat.
+      }
+    }
+    if (!lastOpen) return snapshot;
+    const current = latestOpen;
+    const native = lastOpen.snapshot;
+    for (const item of snapshot.items) {
+      if (current && item.inventorySource === 'codex' && !current.has(item.chatId)) item.nativeNotOpen = true;
+    }
+    const indexed = new Map([...snapshot.items, ...snapshot.pinnedItems].map((item) => [item.id, item]));
+    const groups = new Map(snapshot.projects.map((project) => [project.id, project]));
+    for (const list of ['items', 'pinnedItems']) {
+      for (const item of native[list]) {
+        const original = indexed.get(item.id);
+        if (original) {
+          original.open = true;
+          original.nativeOpen = true;
+          if (
+            current &&
+            item.status !== 'stale' &&
+            (original.status === 'stale' || Date.parse(lastOpen.observedAt) >= Date.parse(raw.observedAt))
+          ) {
+            Object.assign(original, withActivity(original, item.activityState));
+          }
+        } else {
+          snapshot[list].push({
+            ...(current ? item : withActivity(item, 'stale')),
+            open: true,
+            nativeOpen: true,
+          });
+          const project = native.projects.find((project) => project.id === item.projectId);
+          if (project && !groups.has(project.id)) groups.set(project.id, project);
+        }
+      }
+    }
+    snapshot.projects = [...groups.values()];
+    if (Date.parse(lastOpen.observedAt) >= Date.parse(snapshot.sourceObservations.codex.observedAt)) {
+      snapshot.sourceObservations.codex = {
+        ...native.sourceObservations.codex,
+        status: current ? native.sourceObservations.codex.status : 'stale',
+      };
+    }
+    return snapshot;
+  }
   let routes = new Map(),
     documents = new Map();
   const accounts = new Map();
@@ -205,7 +289,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
       throw error;
     }
   }
-  async function listSnapshot() {
+  async function listSnapshot({ force = false } = {}) {
     const settings = await store.load().catch(() => ({ projects: [], threads: [] }));
     const rows = new Map([[config.projectId, { projectId: config.projectId, docsUrl: config.docsUrl }]]);
     for (const p of settings.projects) rows.set(p.projectId, p);
@@ -253,13 +337,15 @@ export function createPortfolio(config, { store, createProject, createThread, ob
       completedIds.push(...(snapshot.completedIds || []));
     }
     let chatgptActivityUnavailable = true;
+    const sourceObservations = {
+      ...inventorySnapshot(null, [], []).sourceObservations,
+      ...externalInventorySnapshot(null, []).sourceObservations,
+    };
     // Read-only inventory never registers a provider mutation route.
     try {
-      const chats = inventorySnapshot(
-        await store.loadInventory?.(settings.threads),
-        projects,
-        settings.threads,
-      );
+      const raw = await store.loadInventory?.(settings.threads, force);
+      const chats = await withOpenCatalog(raw, settings.threads, projects, force);
+      Object.assign(sourceObservations, chats.sourceObservations);
       for (const project of chats.projects) projects.push(project);
       const pinnedPositions = new Map(items.map((item, index) => [item.id, index]));
       const observations = await applyCodexActivity(chats.items.concat(chats.pinnedItems), observeCodex);
@@ -290,6 +376,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
     // A missing or invalid external feed cannot hide the desktop catalog or enrolled rows.
     try {
       const external = externalInventorySnapshot(await store.loadExternalInventory?.(), projects);
+      Object.assign(sourceObservations, external.sourceObservations);
       projects.push(...external.projects);
       items.push(...external.items);
     } catch {
@@ -297,7 +384,7 @@ export function createPortfolio(config, { store, createProject, createThread, ob
     }
     routes = next;
     documents = links;
-    return { items, completedIds, projects, chatgptActivityUnavailable };
+    return { items, completedIds, projects, chatgptActivityUnavailable, sourceObservations };
   }
   function route(id) {
     const src = routes.get(id);

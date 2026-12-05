@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -31,14 +32,13 @@ def live_process(record):
     pid, started = record.get("pid"), record.get("procStart")
     if type(pid) is not int or pid <= 1 or not isinstance(started, str) or not started.strip():
         return False
-    try:
-        result = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True,
-            timeout=2, env={**os.environ, "LC_ALL": "C"},
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and result.stdout.split() == started.split()
+    result = subprocess.run(
+        ["/bin/ps", "-p", str(pid), "-o", "uid=", "-o", "lstart="], capture_output=True, text=True,
+        timeout=2, env={**os.environ, "LC_ALL": "C"},
+    )
+    if result.returncode and (result.returncode != 1 or result.stderr.strip()):
+        raise OSError("Process registry unavailable")
+    return result.returncode == 0 and result.stdout.split() == [str(os.getuid()), *started.split()]
 
 
 def project(cwd):
@@ -80,6 +80,43 @@ def session_metadata(file):
     return (cwd, custom or auto) if top_level else None
 
 
+def live_sessions(root, now, check_process=live_process):
+    sessions = {}
+    registry = root / "sessions"
+    info = registry.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError("Expected an owned session registry")
+    for file in registry.iterdir():
+        if file.suffix != ".json":
+            continue
+        try:
+            with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > MAX_RECORD:
+                    raise ValueError("Invalid session registry entry")
+                record = json.loads(stream.read(MAX_RECORD + 1))
+        except FileNotFoundError:
+            continue
+        if not isinstance(record, dict) or record.get("kind") != "interactive":
+            continue
+        sid = record.get("sessionId")
+        if not isinstance(sid, str) or not UUID.fullmatch(sid) or not check_process(record):
+            continue
+        millis = record.get("updatedAt")
+        if type(millis) not in (int, float) or not 0 < millis <= (now + 60) * 1000:
+            continue
+        chat = {"source": "claude-code", "id": sid, "open": True, "updatedAt": iso(millis / 1000)}
+        chat["state"] = {"busy": "working", "idle": "idle", "waiting": "attention", "waiting_for_permission": "attention"}.get(
+            record.get("status"), "stale")
+        if name := label(record.get("name")):
+            chat["title"] = name
+        if group := project(record.get("cwd")):
+            chat["nativeProject"] = group
+        if sid not in sessions or sessions[sid]["updatedAt"] < chat["updatedAt"]:
+            sessions[sid] = chat
+    return sessions
+
+
 def collect(root, now, check_process=live_process):
     chats = {}
     for folder in sorted((root / "projects").glob("*")):
@@ -107,29 +144,11 @@ def collect(root, now, check_process=live_process):
             if group := project(cwd):
                 chat["nativeProject"] = group
             chats[file.stem] = chat
-    for file in sorted((root / "sessions").glob("*.json")):
-        if file.is_symlink() or not file.is_file() or file.stat().st_size > MAX_RECORD:
-            continue
-        try:
-            record = json.loads(file.read_bytes())
-        except (ValueError, UnicodeError, RecursionError, FileNotFoundError):
-            continue
-        if not isinstance(record, dict) or record.get("kind") != "interactive":
-            continue
-        sid = record.get("sessionId")
-        if not isinstance(sid, str) or not UUID.fullmatch(sid) or not check_process(record):
-            continue
-        millis = record.get("updatedAt")
-        if type(millis) not in (int, float) or not 0 < millis <= (now + 60) * 1000:
-            continue
-        chat = chats.setdefault(sid, {"source": "claude-code", "id": sid, "title": f"Claude session {sid[:8]}"})
-        chat["updatedAt"] = max(chat.get("updatedAt", ""), iso(millis / 1000))
-        chat["state"] = {"busy": "working", "idle": "idle", "waiting": "attention", "waiting_for_permission": "attention"}.get(
-            record.get("status"), "stale")
-        if name := label(record.get("name")):
-            chat["title"] = name
-        if group := project(record.get("cwd")):
-            chat["nativeProject"] = group
+    if (root / "sessions").is_dir():
+        for sid, entry in live_sessions(root, now, check_process).items():
+            chat = chats.setdefault(sid, {"title": f"Claude session {sid[:8]}"})
+            stamp = max(chat.get("updatedAt", ""), entry["updatedAt"])
+            chat.update(entry, updatedAt=stamp)
     return sorted(chats.values(), key=lambda chat: (chat["updatedAt"], chat["id"]), reverse=True)
 
 

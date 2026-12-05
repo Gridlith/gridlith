@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from 'node:crypto';
 
+import { openBoardPreferences } from './board-preferences.mjs';
 import { inventoryActivityRevision, inventoryChatUrl, orderInventorySlots } from './chat-inventory.mjs';
 import { reconcileQueue } from './queue.mjs';
 
@@ -12,6 +13,7 @@ export function createSession(
     dispatchDraft,
     changed = () => {},
     viewed = new Set(),
+    preferences = openBoardPreferences(),
     onViewed = () => {},
     onAttentionCleared = () => {},
   },
@@ -35,12 +37,16 @@ export function createSession(
     chatViewRevision = 0,
     retainedIdleId = null,
     activeChatCount = 0,
+    lastRefreshAt = null,
+    sourceObservations = {},
     chatgptActivityUnavailable = true;
-  let loaded = false;
+  let loaded = false,
+    resumeId = null;
   const choosePad = 'Choose a pad to inspect its task.';
   let notice = 'Loading questions…',
     freshUntil = 0,
     refreshing,
+    queuedWakeRefresh,
     submitting = false;
   const settled = new Set();
   let unresolved = null;
@@ -266,6 +272,20 @@ export function createSession(
     resetQuestion();
   }
   const projectOf = (item) => item.projectId || 'questions';
+  let prefs = preferences.read();
+  const hidden = (item) =>
+    !!item && (prefs.item.get(item.id)?.label != null || prefs.project.get(projectOf(item))?.label != null);
+  function syncPreferences() {
+    const current = preferences.read();
+    if (current.rev === prefs.rev) return;
+    prefs = current;
+    if (hidden(selected())) select(null);
+    restoreProjectView();
+  }
+  function colorOf(item) {
+    const color = prefs.item.get(item.id)?.color ?? prefs.project.get(projectOf(item))?.color;
+    return color == null ? {} : { color };
+  }
   const isActiveChat = (item) =>
     (item?.sourceKind === 'chat-inventory' || directThread(item)) &&
     (item.status === 'running' || needsAttention(item));
@@ -273,17 +293,28 @@ export function createSession(
     !activeChatsOnly ||
     item.sourceKind !== 'chat-inventory' ||
     isActiveChat(item) ||
+    item.open === true ||
+    item.lastKnownActive === true ||
     item.id === retainedIdleId;
   function groups(focus = focusedProjectId) {
     const rows = new Map();
+    const compact = new Set();
     for (const project of projects) {
+      if (prefs.project.get(project.id)?.label != null) continue;
       if (!focus || project.id === focus) rows.set(project.id, { ...project, tasks: [] });
     }
     for (const item of slots) {
+      if (hidden(item)) {
+        compact.add(projectOf(item));
+        continue;
+      }
       if (inChatView(item) && (!attentionOnly || needsAttention(item) || item.completing))
         rows.get(projectOf(item))?.tasks.push(item);
     }
-    return [...rows.values()].filter((row) => !row.inventoryGroup || row.tasks.length);
+    return [...rows.values()].filter(
+      (row) =>
+        (!row.inventoryGroup && !compact.has(row.id) && !prefs.compactRows.has(row.id)) || row.tasks.length,
+    );
   }
   function restoreProjectView() {
     if (focusedProjectId && !groups().length) focusedProjectId = null;
@@ -318,7 +349,12 @@ export function createSession(
     const visible = groupsByProject.slice(page * 8, page * 8 + 8);
     const banks = Math.max(1, ...visible.map((p) => Math.ceil(p.tasks.length / 8)));
     bank = Math.min(bank, banks - 1);
-    const rows = visible.map(({ id, name }, row) => ({ id, name, row }));
+    const rows = visible.map(({ id, name }, row) => ({
+      id,
+      name,
+      row,
+      ...(prefs.project.get(id)?.color != null && { color: prefs.project.get(id).color }),
+    }));
     const cells = visible.flatMap((project, row) =>
       project.tasks.slice(bank * 8, bank * 8 + 8).flatMap((item, column) => {
         return [
@@ -326,6 +362,7 @@ export function createSession(
             row,
             column,
             id: item.id,
+            ...colorOf(item),
             ...(item.completing && {
               completing: true,
               completionId: item.completionId,
@@ -342,6 +379,7 @@ export function createSession(
     return { rows, cells, pages, banks };
   }
   function frame() {
+    syncPreferences();
     const grid = layout();
     const ids = new Set([...grid.cells.map((cell) => cell.id), selectedId]);
     const items = slots
@@ -352,7 +390,13 @@ export function createSession(
         text: item.text,
         revision: item.revision,
         options: item.options,
+        ...colorOf(item),
+        projectId: projectOf(item),
         project: item.projectName || item.projectId || 'Questions',
+        status: item.status || 'review',
+        attention: needsAttention(item) ? 'human' : 'none',
+        priority: item.blocking === true || item.priority === 'high' ? 'high' : 'regular',
+        unread: needsAttention(item) && !viewed.has(viewKey(item)),
         canFocus: !!focusTarget(item),
         canCloseTab: canCloseTab(item),
         canRecord: !!macControl && !!draftTargetUrl(item),
@@ -378,11 +422,14 @@ export function createSession(
       draft?.status,
       attentionOnly,
       chatViewRevision,
+      prefs.rev,
     ]);
     return {
       ...grid,
       focusedProjectId,
-      canNext: records.some(needsAttention),
+      canNext: records.some((item) => !hidden(item) && needsAttention(item)),
+      dismissed: prefs.dismissed,
+      canUndo: prefs.canUndo,
       items,
       selectedId,
       scroll,
@@ -404,7 +451,11 @@ export function createSession(
       page,
       attentionOnly,
       activeChatsOnly,
-      activeChatCount,
+      activeChatCount: prefs.dismissed.length
+        ? records.reduce((count, item) => count + Number(!hidden(item) && isActiveChat(item)), 0)
+        : activeChatCount,
+      lastRefreshAt,
+      sourceObservations,
       chatgptActivityUnavailable,
       submitting,
       frameKey: createHash('sha256').update(key).digest('hex').slice(0, 24),
@@ -413,24 +464,56 @@ export function createSession(
   function unavailable() {
     clearTimeout(pulseTimer);
     clearTimeout(freshnessTimer);
-    slots = [];
-    projects = [];
-    records = [];
-    loaded = false;
+    slots = slots
+      .filter(
+        (item) =>
+          item.sourceKind === 'chat-inventory' && (isActiveChat(item) || item.open || item.lastKnownActive),
+      )
+      .map((item) => ({
+        ...item,
+        status: 'stale',
+        needsAttention: false,
+        lastKnownActive: true,
+        options: [],
+        text: 'Source unavailable. Last observed open.',
+      }));
+    const retained = new Set(slots.map(projectOf));
+    projects = projects.filter((project) => retained.has(project.id));
+    records = slots;
+    sourceObservations = Object.fromEntries(
+      Object.entries(sourceObservations).map(([name, observation]) => [
+        name,
+        { ...observation, status: 'unavailable' },
+      ]),
+    );
+    if (selectedId) resumeId = selectedId;
     activeChatCount = 0;
     chatgptActivityUnavailable = true;
-    select(null);
+    if (!selected()) select(null);
+    // Every action preview expires, even if its read-only pad survives the outage.
+    discardDraft();
+    resetQuestion();
     receipt = null;
     freshUntil = 0;
     notice = unresolved
       ? 'Checking the previous submission. No answer will be resent.'
       : 'Source unavailable. Check the viewer and connection.';
   }
-  async function refresh() {
-    if (refreshing) return refreshing;
+  async function refresh({ force = false } = {}) {
+    if (refreshing) {
+      if (!force) return refreshing;
+      // The in-flight read may predate the wake collector's atomic publication.
+      queuedWakeRefresh ??= refreshing.then(() => {
+        queuedWakeRefresh = undefined;
+        return refresh({ force: true });
+      });
+      return queuedWakeRefresh;
+    }
     refreshing = (async () => {
       try {
-        const snapshot = source.listSnapshot ? await source.listSnapshot() : { items: await source.list() };
+        const snapshot = source.listSnapshot
+          ? await source.listSnapshot({ force })
+          : { items: await source.list() };
         const latest = snapshot.items;
         const followed = layout().cells.some((c) => c.id === selectedId);
         let recoveryMessage;
@@ -475,10 +558,22 @@ export function createSession(
             if (viewed.delete(key)) onAttentionCleared(key);
           }
         }
-        slots = orderInventorySlots(reconcileQueue(slots, active, done, Date.now()));
+        const previous = new Map(slots.map((item) => [item.id, item]));
+        const visible = active.map((item) => {
+          if (item.sourceKind !== 'chat-inventory' || item.status !== 'stale' || item.knownClosed)
+            return item;
+          const prior = previous.get(item.id);
+          return prior &&
+            !(prior.nativeOpen && item.nativeNotOpen) &&
+            (isActiveChat(prior) || prior.lastKnownActive || prior.open)
+            ? { ...item, lastKnownActive: true }
+            : item;
+        });
+        slots = orderInventorySlots(reconcileQueue(slots, visible, done, Date.now()));
         records = slots.filter((item) => !item.completing);
         activeChatCount = records.reduce((count, item) => count + Number(isActiveChat(item)), 0);
         chatgptActivityUnavailable = snapshot.chatgptActivityUnavailable !== false;
+        sourceObservations = snapshot.sourceObservations || {};
         const current = selected();
         if (
           activeChatsOnly &&
@@ -520,12 +615,16 @@ export function createSession(
           })
           .concat([...available.values()]);
         restoreProjectView();
-        if (!loaded) select(records.find(inChatView)?.id || null);
-        else if (selectedId && (!current || !inChatView(current))) select(null);
+        const selectable = (item) => !hidden(item) && inChatView(item);
+        if (resumeId) select(records.find((item) => item.id === resumeId && selectable(item))?.id || null);
+        else if (!loaded) select(records.find(selectable)?.id || null);
+        else if (selectedId && (!current || !selectable(current))) select(null);
         else if (identity(selected()) !== before) resetQuestion();
-        if (followed) followSelection();
+        if (followed || resumeId) followSelection();
+        resumeId = null;
         animate();
         loaded = true;
+        lastRefreshAt = new Date().toISOString();
         freshUntil = Date.now() + 30000;
         clearTimeout(freshnessTimer);
         freshnessTimer = setTimeout(() => {
@@ -566,6 +665,37 @@ export function createSession(
     const item = selected(),
       delta = Math.sign(Number(event.delta)) || 0;
     switch (event.type) {
+      case 'setColor':
+      case 'dismiss':
+      case 'restore':
+      case 'undo': {
+        if (pending || draft) return;
+        let label, parentRow;
+        if (event.type === 'setColor' || event.type === 'dismiss') {
+          const grid = layout();
+          if (event.target === 'project') label = grid.rows.find((row) => row.id === event.id)?.name;
+          else if (
+            event.target === 'item' &&
+            (selectedId === event.id || grid.cells.some((cell) => cell.id === event.id && !cell.completing))
+          ) {
+            const task = records.find((record) => record.id === event.id);
+            if (task) {
+              label = task.title;
+              parentRow = projectOf(task);
+            }
+          }
+          if (label === undefined) return;
+        } else if (
+          event.type === 'restore' &&
+          !prefs.dismissed.some((row) => row.target === event.target && row.id === event.id)
+        )
+          return;
+        const followed = layout().cells.some((cell) => cell.id === selectedId);
+        if (!preferences.apply(event, prefs.rev, label, parentRow)) return;
+        syncPreferences();
+        if (followed && selected()) followSelection();
+        break;
+      }
       case 'pad': {
         const cell = layout().cells.find((c) => c.column === event.column && c.row === event.row);
         if (cell && !cell.completing) {
@@ -614,7 +744,7 @@ export function createSession(
         bank = 0;
         break;
       case 'next': {
-        const tasks = records.filter(needsAttention);
+        const tasks = records.filter((item) => !hidden(item) && needsAttention(item));
         const next = tasks[(tasks.findIndex((r) => r.id === selectedId) + 1) % tasks.length];
         if (next) {
           if (focusedProjectId && projectOf(next) !== focusedProjectId) focusedProjectId = null;

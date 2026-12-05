@@ -51,20 +51,57 @@ static void drawLines(CGContextRef ctx, NSArray *lines, NSInteger start, NSInteg
     }
 }
 
-NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
-    NSMutableData *rgba = [NSMutableData dataWithLength:Width*Height*4];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(rgba.mutableBytes,Width,Height,8,Width*4,space,
-                                             kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!ctx) return nil;
-    bar(ctx,0,Height,0.025,0.04,0.06);
+static NSString *observationTime(id value, BOOL date) {
+    NSString *stamp=stringField(value);
+    if (!stamp.length) return @"";
+    static NSISO8601DateFormatter *full,*whole;
+    static NSDateFormatter *timeOnly,*withDate;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        whole=[NSISO8601DateFormatter new];
+        full=[NSISO8601DateFormatter new];
+        full.formatOptions=whole.formatOptions|NSISO8601DateFormatWithFractionalSeconds;
+        timeOnly=[NSDateFormatter new];
+        timeOnly.timeStyle=NSDateFormatterMediumStyle;
+        withDate=[NSDateFormatter new];
+        withDate.dateStyle=NSDateFormatterShortStyle;
+        withDate.timeStyle=NSDateFormatterShortStyle;
+    });
+    NSDate *instant=[full dateFromString:stamp] ?: [whole dateFromString:stamp];
+    return instant ? [(date ? withDate : timeOnly) stringFromDate:instant] : @"";
+}
+
+static void drawOverlay(CGContextRef ctx, NSDictionary *frame) {
+    NSDictionary *overlay=frame[@"deviceOverlay"];
+    BOOL palette=[overlay[@"kind"] isEqual:@"palette"];
+    lineAt(ctx,textStyle(@"Back",13,YES,.85),845,14,110);
+    if (palette) {
+        lineAt(ctx,textStyle(@"Reset color",13,YES,.85),725,14,110);
+        NSString *target=[overlay[@"target"] isEqual:@"project"] ? @"Project" : @"Task";
+        lineAt(ctx,textStyle([NSString stringWithFormat:@"%@ color · %@",target,overlay[@"label"]],19,YES,1),8,54,942);
+        lineAt(ctx,textStyle(@"Tap a lit pad on the outside edge to apply its color.",17,NO,1),8,83,942);
+        return;
+    }
+    NSUInteger page=[overlay[@"page"] unsignedIntegerValue], count=[frame[@"dismissed"] count];
+    NSString *title=[NSString stringWithFormat:@"Dismissed · %lu/%lu",(unsigned long)page+1,
+                     (unsigned long)((count+RestorePageSize-1)/RestorePageSize)];
+    lineAt(ctx,textStyle(title,15,YES,1),8,15,810);
+    for (NSUInteger slot=0;slot<RestorePageSize && page*RestorePageSize+slot<count;slot++) {
+        NSDictionary *entry=frame[@"dismissed"][page*RestorePageSize+slot];
+        NSString *kind=[entry[@"target"] isEqual:@"project"] ? @"Project" : @"Task";
+        lineAt(ctx,textStyle([NSString stringWithFormat:@"%lu. %@ · %@",(unsigned long)slot+1,kind,entry[@"label"]],17,NO,1),
+               8,42+slot*22,944);
+        lineAt(ctx,textStyle([NSString stringWithFormat:@"Restore %lu",(unsigned long)slot+1],15,YES,1),5+120*slot,153,112);
+    }
+}
+
+static void drawBoard(CGContextRef ctx, NSDictionary *frame, NSInteger *maxScroll) {
     NSDictionary *item = selectedItem(frame);
     NSDictionary *draft=selectedDraft(frame);
     NSDictionary *pending = !draft && [frame[@"pending"] isKindOfClass:NSDictionary.class] ? frame[@"pending"] : nil;
     BOOL desktopChat = [item[@"sourceKind"] isEqual:@"codex-thread"] || [item[@"inventorySource"] isEqual:@"codex"];
     NSString *viewLabel = frame[@"activeChatsOnly"] ? ([frame[@"activeChatsOnly"] boolValue] ? @"Active chats" : @"All chats") : @"";
-    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", viewLabel, @"", @"", @"", buttonColor(frame,108) ? (desktopChat ? @"Close window" : @"Close tab") : @"", buttonColor(frame,109) ? @"Confirm" : @""];
+    NSArray *top = @[@"Attention", [item[@"canDocs"] boolValue] ? @"Docs" : @"", viewLabel, buttonColor(frame,DismissedCC) ? @"Dismissed" : @"", buttonColor(frame,UndoCC) ? @"Undo" : @"", @"", buttonColor(frame,108) ? (desktopChat ? @"Close window" : @"Close tab") : @"", buttonColor(frame,109) ? (customControlsAvailable(frame) ? @"Dismiss" : @"Confirm") : @""];
     for (NSUInteger i=0;i<8;i++)
         lineAt(ctx,textStyle(top[i],13,YES,.85),i*120+5,14,112);
     NSString *pages = [NSString stringWithFormat:@"Tasks %ld/%ld · Projects %ld/%ld",
@@ -72,6 +109,15 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         (long)[frame[@"page"] integerValue]+1, (long)MAX(1,[frame[@"pages"] integerValue])];
     NSMutableArray *position = [NSMutableArray array];
     BOOL unavailable = [frame[@"chatgptActivityUnavailable"] boolValue];
+    NSString *refresh=observationTime(frame[@"lastRefreshAt"],NO);
+    if (frame[@"lastRefreshAt"])
+        [position addObject:refresh.length ? [@"Refresh " stringByAppendingString:refresh] : @"Awaiting refresh"];
+    NSString *status=stringField(item[@"status"]);
+    if (status.length) {
+        [position addObject:[status isEqual:@"running"] ? @"Working" : status.capitalizedString];
+        if ([item[@"attention"] isEqual:@"human"])
+            [position addObject:[item[@"priority"] isEqual:@"high"] ? @"High priority request" : @"Regular request"];
+    }
     if (viewLabel.length) {
         [position addObject:[NSString stringWithFormat:@"%ld active",(long)[frame[@"activeChatCount"] integerValue]]];
         if (unavailable) [position addObject:@"ChatGPT activity unavailable"];
@@ -79,12 +125,14 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     [position addObject:pages];
     if (stringField(item[@"project"]).length) [position addObject:item[@"project"]];
     CGFloat x = viewLabel.length ? 365 : 245;
-    lineAt(ctx,textStyle([position componentsJoinedByString:@" · "],unavailable ? 11 : 13,NO,.85),x,14,715-x);
+    if (!customControlsAvailable(frame)) lineAt(ctx,textStyle([position componentsJoinedByString:@" · "],unavailable ? 11 : 13,NO,.85),x,14,715-x);
     bar(ctx,19,1,.13,.29,.34);
     NSString *title = draft ? (@{@"comment":@"Post comment", @"thread":@"Reply to thread"}[stringField(draft[@"mode"])] ?: @"Ask agent") : stringField(item[@"title"]);
     if (!title.length) title = @"Session matrix";
     if (![title hasSuffix:@":"]) title = [title stringByAppendingString:@":"];
     NSMutableAttributedString *text = [textStyle(title,17,YES,1) mutableCopy];
+    if (customControlsAvailable(frame))
+        [text insertAttributedString:textStyle([[position componentsJoinedByString:@" · "] stringByAppendingString:@"\n"],14,NO,.85) atIndex:0];
     NSString *body = stringField(item[@"text"]);
     if (draft) {
         NSString *destination = stringField(draft[@"destination"]);
@@ -114,6 +162,19 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
     NSString *feedback = stringField(frame[@"handsfreeStatus"]);
     if (feedback.length)
         [text insertAttributedString:textStyle([feedback stringByAppendingString:@"\n"],17,YES,1) atIndex:0];
+    NSString *provider=[item[@"sourceKind"] isEqual:@"codex-thread"] ? @"codex" : stringField(item[@"inventorySource"]);
+    NSDictionary *names=@{@"codex":@"Codex",@"chatgpt":@"ChatGPT",@"grok-bot":@"Grok Bot",
+                          @"claude-code":@"Claude Code",@"claude-desktop":@"Claude Desktop"};
+    if (names[provider]) {
+        NSDictionary *sources=[frame[@"sourceObservations"] isKindOfClass:NSDictionary.class] ? frame[@"sourceObservations"] : nil;
+        NSDictionary *obs=[sources[provider] isKindOfClass:NSDictionary.class] ? sources[provider] : nil;
+        NSString *state=stringField(obs[@"status"]);
+        if (![@[@"available",@"stale"] containsObject:state]) state=@"unavailable";
+        NSString *when=observationTime(obs[@"observedAt"],YES);
+        NSString *evidence=[NSString stringWithFormat:@"%@ activity %@%@%@\n",names[provider],state,
+                            when.length ? @" · Observed " : @"",when];
+        [text insertAttributedString:textStyle(evidence,15,NO,.9) atIndex:0];
+    }
     NSArray *lines = wrappedLines(text);
     const NSInteger visibleRows = 6;
     *maxScroll = MAX(0,(NSInteger)lines.count-visibleRows);
@@ -151,6 +212,19 @@ NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
         }
         lineAt(ctx,textStyle(label,15,YES,1),slot*120+5,153,111);
     }
+}
+
+NSData *renderFrame(NSDictionary *frame, NSInteger *maxScroll) {
+    NSMutableData *rgba = [NSMutableData dataWithLength:Width*Height*4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(rgba.mutableBytes,Width,Height,8,Width*4,space,
+                                             kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return nil;
+    bar(ctx,0,Height,0.025,0.04,0.06);
+    *maxScroll=0;
+    if (frame[@"deviceOverlay"]) drawOverlay(ctx,frame);
+    else drawBoard(ctx,frame,maxScroll);
     CGContextRelease(ctx);
     NSMutableData *wire = [NSMutableData dataWithLength:FrameBytes];
     const uint8_t *rgb = rgba.bytes;

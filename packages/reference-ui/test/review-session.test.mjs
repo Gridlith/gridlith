@@ -803,3 +803,58 @@ test('a direct source with a malformed URL has no draft or focus controls', asyn
     assert.equal(s.frame().draft, undefined);
   }
 });
+
+test('outage recovery restores the same non-chat task without rearming its answer', async () => {
+  const items = ['first', 'second'].map((id) => ({
+    id,
+    revision: '1',
+    title: id,
+    text: 'Choose',
+    options: [{ id: 'x', label: 'Yes' }],
+  }));
+  let online = true;
+  const session = createSession(
+    {
+      list: async () => {
+        if (!online) throw Error('offline');
+        return items;
+      },
+    },
+    {},
+  );
+  await session.refresh();
+  const act = (event) => session.act({ ...event, frameKey: session.frame().frameKey });
+  await act({ type: 'pad', row: 0, column: 1 });
+  await act({ type: 'option', index: 0 });
+  assert.ok(session.frame().pending);
+  online = false;
+  await session.refresh();
+  await session.refresh();
+  assert.equal(session.frame().selectedId, null);
+  online = true;
+  await session.refresh();
+  assert.equal(session.frame().selectedId, 'second');
+  assert.equal(session.frame().pending, null);
+});
+
+test('wake refresh rereads a newly published inventory after a pending periodic refresh', async () => {
+  const first = Promise.withResolvers();
+  const requests = [];
+  const session = createSession(
+    {
+      listSnapshot: ({ force }) => {
+        requests.push(force);
+        return force ? { items: [], sourceObservations: { codex: { status: 'available' } } } : first.promise;
+      },
+    },
+    {},
+  );
+  const periodic = session.refresh();
+  const wake = session.refresh({ force: true });
+  const repeatedWake = session.refresh({ force: true });
+  assert.deepEqual(requests, [false]);
+  first.resolve({ items: [], sourceObservations: { codex: { status: 'stale' } } });
+  await Promise.all([periodic, wake, repeatedWake]);
+  assert.deepEqual(requests, [false, true]);
+  assert.equal(session.frame().sourceObservations.codex.status, 'available');
+});
