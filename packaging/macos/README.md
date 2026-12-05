@@ -12,6 +12,12 @@ To switch back, clear the checkbox and choose **Open Paperclip project**. Gridli
 
 To remove the app, quit Gridlith and move it from Applications to Trash. For a complete reset, remove its Gridlith project settings from the user's Application Support folder, any private key files in `~/.gridlith-viewer-keys/`, and the matching `dev.gridlith.operator.paperclip` items in Keychain Access. Revoke an unused viewer key at its source.
 
+## My PRs
+
+Open the project-wide review board with the GitHub CLI (`gh`) installed and signed in on this Mac. **My PRs** appears immediately below the primary review project. It includes open pull requests you authored, including drafts, across repositories visible to your GitHub account. On either surface, select a pad to inspect the pull request and its target branch. **Focus** opens the pull request.
+
+Work that needs you moves to the left. Red means a failing check, unresolved Bugbot finding, requested change or merge conflict. Amber means finish a draft or request review. Green means approved and ready to merge. Steady blue means another reviewer is next. Breathing blue means checks are running. Gray means the source could not verify the current state. The selected pad uses the usual cyan highlight. Confirmed closure or merge uses the purple completion flash.
+
 ## Upgrade an existing PR queue importer
 
 On the Mac and user account running the PR queue poll, run this after installing the new package. If Gridlith is installed under your home directory, use `"$HOME/Applications/Gridlith.app/Contents/Resources/review-queue/install_macos.py"` as the script path.
@@ -58,11 +64,19 @@ Use **Manage rows…** in the Gridlith menu or Settings to open the row picker f
 
 On a thread pad, **Focus** opens that exact conversation in the Codex desktop app. Hold **Record** to dictate or enter a message in Session matrix. **Reply to thread** shows the conversation destination and exact wording. Press the upper-right **Confirm** to submit. **Queued for thread** means the reply is waiting for delivery. **Delivered to thread** appears after the thread connection acknowledges it.
 
+### Reply to the two enrolled pilot sessions
+
+On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Keep the pad selected. When **Thread replied** appears, the answer replaces the preview on both displays. Scroll to read longer answers. **Queued for thread** means Gridlith is waiting for the enrolled receiver. **Delivered to thread** means the receiver accepted the message and a reply is pending. If delivery is unverified, check the chat before starting a new request. Reloading the matrix checks the same receipt.
+
+Use an already registered Codex thread and a dedicated local Claude Code pilot conversation. The Claude session runs in its own private working directory with tools disabled. The Mac must be awake and signed in to the local clients. Focus on an enrolled Codex pad uses its native window; Claude replies go to the enrolled session through the local CLI. Imported conversations outside this enrollment retain their existing board behavior.
+
+Concord keeps confirmations and correlated replies on this Mac, scoped to the enrolled project and local viewer. The Claude receiver resumes the dedicated session. The Codex receiver uses the exact thread ID and checks which process owns it. An existing native owner can pick up the queued input itself. For an idle, released session Gridlith can resume that same thread automatically. Each session accepts one outstanding request at a time.
+
 ### Grouped desktop chats
 
 The local portfolio can load a complete, owner-only desktop chat inventory. Each unarchived chat has a stable pad. An explicit project or workstream binding takes precedence over its native project. Unassigned conversations share **Other chats**. The real PR project and any enrolled reply-enabled chats keep their rows. Running work uses the Push’s native two-second blue pulse. The web matrix uses a three-second blue sine wave. Idle chats are green, attention is red and stale observations are gray. The web view respects reduced-motion settings.
 
-Both surfaces start in **Active chats**. Imported chats appear when an agent is working or waiting for you. The PR queue and enrolled conversation rows stay pinned. A selected active chat stays under your hand if it becomes idle while you read it. Press the third button from the left above the Push display, or the chat-view toggle on the matrix, to switch both surfaces to **All chats**. Press again to return to Active. **ChatGPT activity unavailable** means the desktop feed cannot currently establish which ChatGPT chats are active.
+Both surfaces share the last **Active chats** or **All chats** choice for this board. A new board starts in **Active chats**. Gridlith remembers previously observed open chats across restarts. Restored entries appear as stale until the relevant source refreshes. A verified closure removes that source’s open indication. Imported chats appear when an agent is working or waiting for you. The PR queue and enrolled conversation rows stay pinned. A selected active chat stays under your hand if it becomes idle while you read it. Press the third button from the left above the Push display, or the chat-view toggle on the matrix, to switch both surfaces to **All chats**. Press again to return to Active. **ChatGPT activity unavailable** means the desktop feed cannot currently establish which ChatGPT chats are active.
 
 For GitHub, Paperclip in Chrome, or a ChatGPT web chat, press **Close** directly above **Focus** on Push (second from the right above the display), or use the button beside **Focus** in the matrix. For a Codex chat, press **Focus** first. Press **Close**, check the Mac window title on the controller, then press **Close** again within eight seconds. This closes the captured window and preserves the chat and pad. Allow Gridlith in macOS Accessibility for native window control.
 
@@ -77,3 +91,9 @@ On wake, the launcher finishes a fresh local activity collection before asking t
 Hold Shift and press a pad or scene button to open the color wheel. On the web, Shift-click the pad or row, or use **Cell color** and **Row options** in the selected task. A cell override takes priority over its row color. Task signals and the cyan selection remain visible. Resetting the cell color restores the row default.
 
 Tap the upper-right **Dismiss** button to hide the selected task. Hold it and press a scene button to hide that project, including future tasks in the project. In answer and message confirmation contexts the same upper-right button confirms the reviewed choice. On the web, use **Dismiss** on the selected task or **Dismiss row** under Row options. Dismissal changes the local board. **Undo** reverses the last change and **Show dismissed** can restore a specific entry.
+
+## Local Concord runtime
+
+The arm64 installer includes Concord 0.23.0's local message repository, identity and messaging modules. They use better-sqlite3 13.2.0 and Zod 4.6.7 inside the app. SQLite opens the scoped local store. Building and installing the app registers no Concord hooks or agents. The packaged runtime can start and queue messages offline.
+
+The builder verifies the SHA-512 registry digest of each archive before extracting the reviewed payload. It preserves MIT licenses for Concord, better-sqlite3, node-addon-api and Zod under `Contents/Resources/licenses`. For an offline build, set `GRIDLITH_CONCORD_ARCHIVES` to a directory containing `concord-mcp-0.23.0.tgz`, `better-sqlite3-13.2.0.tgz`, `node-addon-api-8.5.0.tgz` and `zod-4.6.7.tgz`, and supply the pinned Node archive through `GRIDLITH_NODE_ARCHIVE`. The app uses its sealed payload at runtime. The package verifier exercises the messaging modules and queues an idempotent synthetic request in memory with the bundled Node and arm64 SQLite addon.

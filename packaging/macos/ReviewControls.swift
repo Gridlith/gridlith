@@ -25,6 +25,14 @@ func codexThreadURL(_ raw: String) -> URL? {
     return URL(string: raw)
 }
 
+// A draft address identifies a local Claude session; it is never opened as a URL.
+func matchesClaudeDraft(_ raw: String, itemID: String) -> Bool {
+    let prefix = "claude-code://sessions/"
+    guard raw.hasPrefix(prefix), let uuid = UUID(uuidString: String(raw.dropFirst(prefix.count))) else { return false }
+    let id = uuid.uuidString.lowercased()
+    return raw == prefix + id && itemID == "claude-code:" + id
+}
+
 func chatWebURL(_ raw: String) -> URL? {
     let pattern = #"^https://(?:(?:chatgpt\.com/c|claude\.ai/chat)/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|claude\.ai/cowork/cse_[a-zA-Z0-9]+)\z"#
     guard raw.range(of: pattern, options: .regularExpression) != nil else { return nil }
@@ -400,7 +408,7 @@ final class ReplyComposer: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
     func record(id: String, url: String, key: String, pressed: Bool, cancelled: Bool, clearDraft: Bool = false) {
         let github = GitHubReview(url)
-        guard github != nil || codexThreadURL(url) != nil else { return }
+        guard github != nil || codexThreadURL(url) != nil || matchesClaudeDraft(url, itemID: id) else { return }
         if cancelled {
             if activeID == id && wireURL == url && activeKey == key {
                 stop(); activeKey = nil; window.orderOut(nil)

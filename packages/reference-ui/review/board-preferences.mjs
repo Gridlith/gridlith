@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { chatRestartStore } from './chat-restart-store.mjs';
+
 export function openBoardPreferences(config, home = homedir()) {
   let path = ':memory:';
   if (config) {
@@ -118,5 +120,5 @@ export function openBoardPreferences(config, home = homedir()) {
       if (!committed) db.exec('ROLLBACK');
     }
   }
-  return { read, apply, close: () => db.close() };
+  return { read, apply, restartStore: chatRestartStore(db), close: () => db.close() };
 }

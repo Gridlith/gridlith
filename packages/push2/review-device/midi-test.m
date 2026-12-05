@@ -171,6 +171,19 @@ static void checkCustomization(void) {
     NSMutableDictionary *frame=[@{@"frameKey":@"first",@"items":@[@{@"id":@"task",@"title":@"A task",@"options":@[]}],
         @"cells":@[cell],@"rows":@[row],@"dismissed":@[],@"canUndo":@YES,@"scroll":@0,@"optionPage":@0} mutableCopy];
     assert(validFrame(frame) && padLight(frame,92)==1 && buttonColor(frame,43)==25);
+    // Authored PR states override an assigned color, including a steady blue distinct from firmware pulse.
+    NSDictionary *prLights = @{@"action": @127, @"draft": @8, @"request": @8, @"merge": @126,
+                                @"waiting": @125, @"running": @(RunningBlue), @"stale": @124};
+    for (NSString *state in prLights) {
+        cell[@"prState"]=state;
+        assert(padLight(frame,92)==[prLights[state] unsignedShortValue]);
+    }
+    cell[@"prState"]=@"action"; cell[@"attention"]=@"human"; cell[@"unread"]=@YES;
+    assert(padLight(frame,92)==(RegularBlink | 127));
+    frame[@"selectedId"]=@"task"; assert(padLight(frame,92)==SelectedCyan);
+    cell[@"completing"]=@YES; cell[@"completionPhase"]=@0; assert(padLight(frame,92)==23);
+    [cell removeObjectsForKeys:@[@"prState",@"attention",@"unread",@"completing",@"completionPhase"]];
+    [frame removeObjectForKey:@"selectedId"];
     cell[@"status"]=@"running"; assert(padLight(frame,92)==RunningBlue);
     cell[@"attention"]=@"human"; assert(padLight(frame,92)==127);
     frame[@"selectedId"]=@"task"; assert(padLight(frame,92)==SelectedCyan);

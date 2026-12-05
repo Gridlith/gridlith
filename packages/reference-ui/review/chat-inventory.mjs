@@ -135,7 +135,15 @@ export async function applyCodexActivity(items, observe, now = Date.now) {
       Number.isFinite(signal.observedAt) &&
       signal.observedAt <= time + 60000 &&
       time - signal.observedAt <= freshness
-      ? withActivity(item, signal.state)
+      ? {
+          ...withActivity(item, signal.state),
+          chatEvidence: {
+            ...item.chatEvidence,
+            ...(['working', 'attention'].includes(signal.state) && {
+              'codex-loaded': { open: true, observedAt: new Date(signal.observedAt).toISOString() },
+            }),
+          },
+        }
       : item;
   });
 }
@@ -198,7 +206,21 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
     seen.add(id);
     requireValue(label(chat.title, 1024) && Object.hasOwn(statuses, chat.state));
     const fresh = freshBySource.get(chat.source);
+    const observedAt = sourceObservations[chat.source].observedAt;
+    const evidence = external ? 'external' : 'desktop';
+    const wasOpen =
+      chat.open === true || (chat.open !== false && ['working', 'attention'].includes(chat.state));
+    const wasClosed = chat.open === false || (chat.state === 'idle' && chat.open !== true);
     const base = {
+      chatEvidence: {
+        [evidence]: {
+          observedAt,
+          verified: fresh,
+          open:
+            Date.parse(observedAt) > now + 60000 ? null : wasOpen ? true : wasClosed && fresh ? false : null,
+        },
+      },
+
       id,
       chatId: chat.id,
       sourceKind: 'chat-inventory',
@@ -250,6 +272,18 @@ function projectInventory(inventory, pinned, registeredThreads, now, external) {
     sourceObservations[source].status = freshBySource.get(source) && hasSignal ? 'available' : 'stale';
   }
   return {
+    completeChatSources: Object.fromEntries(
+      providers
+        .filter(
+          (provider) =>
+            freshBySource.get(provider) &&
+            (!inventory.sourceObservedAt || Object.hasOwn(inventory.sourceObservedAt, provider)),
+        )
+        .map((provider) => [
+          provider,
+          { [external ? 'external' : 'desktop']: sourceObservations[provider].observedAt },
+        ]),
+    ),
     projects: [...projects.values()],
     items,
     pinnedItems,
