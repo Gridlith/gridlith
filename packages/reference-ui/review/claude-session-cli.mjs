@@ -59,6 +59,7 @@ export async function readTurn(home, sessionId) {
           : '';
       return {
         id: row.uuid,
+        timestamp: row.timestamp,
         idle: row.type === 'assistant' && row.message.stop_reason === 'end_turn',
         text: text.slice(0, 16000),
       };
@@ -119,9 +120,11 @@ export function startClaude(home, sessionId, text) {
     const fail = () => reject(Error('Claude delivery unverified.'));
     const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
     timer.unref();
-    child.once('error', () => {
+    child.once('error', (err) => {
       clearTimeout(timer);
-      fail();
+      if (!child.pid && ['ENOENT', 'EACCES'].includes(err.code))
+        reject(Object.assign(Error('Claude executable unavailable.'), { code: 'DRAFT_NOT_SENT' }));
+      else fail();
     });
     child.stdin.on('error', () => {
       child.kill('SIGKILL');
@@ -142,7 +145,7 @@ export function startClaude(home, sessionId, text) {
           receipt.is_error === false &&
           receipt.session_id === sessionId
         )
-          resolve();
+          resolve(receipt.result);
         else fail();
       } catch {
         fail();

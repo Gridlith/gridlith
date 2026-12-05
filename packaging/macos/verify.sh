@@ -5,7 +5,8 @@ if [[ $# != 1 ]]; then
   echo 'Usage: verify.sh /path/to/Gridlith.pkg' >&2
   exit 2
 fi
-"$(dirname "$0")/verify-local-storage.sh"
+here=$(cd "$(dirname "$0")" && pwd)
+"$here/verify-local-storage.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 pkgutil --expand-full "$1" "$scratch/expanded"
@@ -15,10 +16,32 @@ codesign --verify --deep --strict "$app"
 icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
 iconutil -c iconset "$resources/$icon" -o "$scratch/verified.iconset"
 test -s "$scratch/verified.iconset/icon_16x16@2x.png"
-for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/bin/gridlith-push2-device"; do
+for binary in "$app/Contents/MacOS/Gridlith" "$resources/bin/node" "$resources/bin/gridlith-push2-device" "$resources/codex-owner-probe"; do
   [[ $(lipo -archs "$binary") == arm64 ]]
 done
+# A second owner must never be assumed absent when another process has the rollout open.
+probe="$resources/codex-owner-probe"
+probe_file="$scratch/rollout.jsonl"
+touch "$probe_file"
+"$probe" "$probe_file"
+(
+  exec 9<"$probe_file"
+  status=0
+  "$probe" "$probe_file" || status=$?
+  [[ $status == 1 ]]
+)
 [[ $("$resources/bin/node" -p 'process.version') == v22.23.1 ]]
+concord="$resources/runtime/node_modules/@concord-ai/concord-mcp"
+addon="$concord/node_modules/better-sqlite3/prebuilds/darwin-arm64.node"
+[[ $(lipo -archs "$addon") == arm64 ]]
+codesign --verify --strict "$addon"
+for license in Concord better-sqlite3 node-addon-api Zod; do
+  test -s "$resources/licenses/$license-LICENSE"
+done
+(
+  cd "$resources/runtime"
+  "$resources/bin/node" --input-type=module < "$here/verify-concord.mjs"
+)
 test -s "$resources/licenses/Node-LICENSE"
 test -s "$resources/licenses/LICENSE"
 test -s "$resources/licenses/NOTICE"

@@ -14,6 +14,7 @@ import { createClaudeSessionSource } from './claude-session.mjs';
 import { createCodexActivityObserver } from './codex-activity.mjs';
 import { createCodexOpenCatalog } from './codex-open-catalog.mjs';
 import { createCodexThreadSource, openOwner } from './codex-thread.mjs';
+import { createConcordRoute } from './concord-route.mjs';
 import { createDemo } from './demo.mjs';
 import { desktopCatalog } from './desktop-catalog.mjs';
 import { createPortfolio, portfolioStore } from './portfolio.mjs';
@@ -41,6 +42,7 @@ const portfolio =
         createProject,
         authoredPrSource: nativeControls ? createAuthoredPrSource() : undefined,
         createThread: createCodexThreadSource,
+        createConcordRoute,
         createClaudeSession: createClaudeSessionSource,
         onThreadChange: (item) => session.updateThread(item),
         observeCodex: createCodexActivityObserver(),

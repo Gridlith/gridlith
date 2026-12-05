@@ -109,7 +109,8 @@ export function createSession(
           ? threadUrl(item)
           : item?.primaryUrl;
   const draftTargetUrl = (item) =>
-    item?.sourceKind === 'claude-thread' && item.draftUrl !== deliveryUrl(item)
+    (directThread(item) && item.awaitingReply) ||
+    (item?.sourceKind === 'claude-thread' && item.draftUrl !== deliveryUrl(item))
       ? undefined
       : deliveryUrl(item);
   const canCloseTab = (item) => !!macControl && !!focusTarget(item);
@@ -139,6 +140,8 @@ export function createSession(
   const threadMessages = {
     queued: 'Queued for thread',
     accepted: 'Delivered to thread',
+    replied: 'Thread replied',
+    'not-sent': 'Message was not sent. Review the destination and confirm again.',
     unknown: 'Thread delivery unverified. Check the conversation before sending another message.',
   };
   function threadReceipt(item) {
@@ -146,7 +149,8 @@ export function createSession(
     if (
       directThread(item) &&
       typeof receipt?.requestId === 'string' &&
-      Object.hasOwn(threadMessages, receipt.status)
+      Object.hasOwn(threadMessages, receipt.status) &&
+      (receipt.status !== 'replied' || (typeof receipt.replyText === 'string' && receipt.replyText.trim()))
     )
       return {
         requestId: receipt.requestId,
@@ -159,19 +163,39 @@ export function createSession(
     if (!receipt) return;
     const key = deliveryKey(item);
     const local = deliveryStatus.get(key);
-    if (local && (local.requestId !== receipt.requestId || local.status === 'sent')) return;
-    const status = receipt.status === 'accepted' ? 'sent' : receipt.status;
+    if (local && local.requestId !== receipt.requestId) return;
+    if (local?.status === 'replied') return;
+    if (local?.status === 'sent' && receipt.status !== 'replied') return;
+    const status = { accepted: 'sent', 'not-sent': 'failed' }[receipt.status] || receipt.status;
     if (local?.status === 'unknown' && status === 'queued') return;
     // A staged edit or a newer intent can coexist with an earlier provider receipt.
     if (local) deliveryStatus.set(key, { ...local, status, message: receipt.message });
     if (draft?.id === item.id && draft.url === deliveryUrl(item) && draft.requestId === receipt.requestId) {
+      if (status === 'replied') {
+        delivered.set(draftKey(draft), status);
+        draft = undefined;
+        scroll = 0;
+        return;
+      }
       draft = { ...draft, status };
-      delivered.set(draftKey(draft), status);
+      if (status === 'failed') {
+        delivered.delete(draftKey(draft));
+        draft.canConfirm = !!draftTargetUrl(item) && draft.revision === item.revision;
+      } else delivered.set(draftKey(draft), status);
     }
   }
   const draftKey = (value) =>
     createHash('sha256')
-      .update(JSON.stringify([value.id, value.url, value.mode, value.destination, value.text]))
+      .update(
+        JSON.stringify([
+          value.id,
+          value.url,
+          value.mode,
+          value.destination,
+          value.text,
+          value.mode === 'thread' ? value.revision : null,
+        ]),
+      )
       .digest('hex');
   function cancelRecording(clearDraft = false) {
     if (draftTarget)
@@ -298,11 +322,13 @@ export function createSession(
     }
   }
   function updateThread(observation) {
-    const prior = records.find((item) => item.id === observation.id && item.sourceKind === 'claude-thread');
+    const prior = records.find((item) => item.id === observation.id && directThread(item));
     if (
       !prior ||
-      !claudeIdentityUrl(prior) ||
-      claudeIdentityUrl(observation) !== claudeIdentityUrl(prior) ||
+      !deliveryUrl(prior) ||
+      prior.sourceKind !== observation.sourceKind ||
+      prior.threadId !== observation.threadId ||
+      deliveryUrl(observation) !== deliveryUrl(prior) ||
       observation.threadDestination !== prior.threadDestination
     )
       return;
@@ -507,11 +533,13 @@ export function createSession(
             : 'No tasks match this view.'
           : notice,
       receipt,
-      draft: draft && {
-        ...draft,
-        canConfirm: !submitting && draft.canConfirm,
-        canChangeMode: canChangeDraftMode(),
-      },
+      draft: draft
+        ? {
+            ...draft,
+            canConfirm: !submitting && draft.canConfirm,
+            canChangeMode: canChangeDraftMode(),
+          }
+        : undefined,
       bank,
       page,
       attentionOnly,

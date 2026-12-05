@@ -55,8 +55,11 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
   let enrollment = pilot,
     claudeState = 'stale',
     signal;
+  const routes = [],
+    signals = new Map();
   const deliveries = [],
-    receipts = new Map();
+    receipts = new Map(),
+    padTexts = new Map();
   const stamp = new Date().toISOString();
   const chat = (source, id) => ({
     source,
@@ -87,7 +90,7 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
               sourceUrl: isClaude ? undefined : url,
               draftUrl: !isClaude || claudeState === 'idle' ? url : undefined,
               title: kind,
-              text: 'Current question',
+              text: padTexts.get(id) || 'Current question',
               options: [],
               status: isClaude ? claudeState : 'running',
               revision: 'one',
@@ -123,8 +126,20 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
     authoredPrSource: {
       listSnapshot: async () => ({ projects: [{ id: 'github:authored', name: 'My PRs' }], items: [] }),
     },
-    createThread: ({ threadId }) => native('codex', threadId),
-    createClaudeSession: ({ sessionId }, { onStatusChange }) => {
+    createConcordRoute(opts) {
+      routes.push(opts);
+      return opts;
+    },
+    createThread: ({ threadId }, { concordRoute, onStatusChange }) => {
+      if (concordRoute) {
+        assert.equal(concordRoute.sessionId, threadId);
+        signals.set(threadId, onStatusChange);
+      }
+      return native('codex', threadId);
+    },
+    createClaudeSession: ({ sessionId }, { onStatusChange, concordRoute }) => {
+      assert.equal(concordRoute.sessionId, sessionId);
+      signals.set(sessionId, onStatusChange);
       signal = onStatusChange;
       return native('claude', sessionId);
     },
@@ -187,7 +202,27 @@ test('one project row preserves exact native routing and keeps lookalikes read-o
       assert.equal(session.frame().draft.status, 'sent');
     } else await session.refresh();
     assert.equal(session.frame().items.find((i) => i.id === id).deliveryStatus, 'Delivered to thread');
+    const notify = signals.get(column ? claude : codex);
+    receipts.set(id, { requestId: 'stale-receipt', status: 'replied', replyText: 'Earlier answer' });
+    await notify();
+    assert.ok(session.frame().draft);
+    const displayed = column ? 'A verified later turn' : 'Exact new answer';
+    padTexts.set(id, displayed);
+    receipts.set(id, { requestId: draft.nonce, status: 'replied', replyText: 'Exact new answer' });
+    await notify();
+    assert.equal(session.frame().selectedId, id);
+    assert.equal(session.frame().draft, undefined);
+    const answered = session.frame().items.find((i) => i.id === id);
+    assert.equal(answered.text, displayed);
+    assert.equal(answered.deliveryStatus, 'Thread replied');
   }
+  assert.deepEqual(
+    routes.map(({ kind, sessionId, scope: key }) => [kind, sessionId, JSON.parse(key)]),
+    [
+      ['codex', codex, [...Object.values(scope), pilot.projectId]],
+      ['claude', claude, [...Object.values(scope), pilot.projectId]],
+    ],
+  );
   assert.deepEqual(deliveries, [
     [`codex:${codex}`, ' exact 0\n'],
     [`claude-code:${claude}`, ' exact 1\n'],

@@ -66,9 +66,11 @@ On a thread pad, **Focus** opens that exact conversation in the Codex desktop ap
 
 ### Reply to the two enrolled pilot sessions
 
-On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Return to that pad to see its receipt and the next response. A queued or unverified receipt calls for checking delivery before retrying.
+On the project-wide board, open the shared project row and select the Codex or Claude Code pad. Each pad keeps its own session ID, activity and latest available text. On Push, hold **Record** to dictate or double-tap for hands-free dictation. In the web matrix, type and choose **Preview on Push and matrix**. Check the provider, destination and wording, then press **Confirm** once. Keep the pad selected. When **Thread replied** appears, the answer replaces the preview on both displays. Scroll to read longer answers. **Queued for thread** means Gridlith is waiting for the enrolled receiver. **Delivered to thread** means the receiver accepted the message and a reply is pending. If delivery is unverified, check the chat before starting a new request. Reloading the matrix checks the same receipt.
 
 Use an already registered Codex thread and a dedicated local Claude Code pilot conversation. The Claude session runs in its own private working directory with tools disabled. The Mac must be awake and signed in to the local clients. Focus on an enrolled Codex pad uses its native window; Claude replies go to the enrolled session through the local CLI. Imported conversations outside this enrollment retain their existing board behavior.
+
+Concord keeps confirmations and correlated replies on this Mac, scoped to the enrolled project and local viewer. The Claude receiver resumes the dedicated session. The Codex receiver uses the exact thread ID and checks which process owns it. An existing native owner can pick up the queued input itself. For an idle, released session Gridlith can resume that same thread automatically. Each session accepts one outstanding request at a time.
 
 ### Grouped desktop chats
 
@@ -89,3 +91,9 @@ On wake, the launcher finishes a fresh local activity collection before asking t
 Hold Shift and press a pad or scene button to open the color wheel. On the web, Shift-click the pad or row, or use **Cell color** and **Row options** in the selected task. A cell override takes priority over its row color. Task signals and the cyan selection remain visible. Resetting the cell color restores the row default.
 
 Tap the upper-right **Dismiss** button to hide the selected task. Hold it and press a scene button to hide that project, including future tasks in the project. In answer and message confirmation contexts the same upper-right button confirms the reviewed choice. On the web, use **Dismiss** on the selected task or **Dismiss row** under Row options. Dismissal changes the local board. **Undo** reverses the last change and **Show dismissed** can restore a specific entry.
+
+## Local Concord runtime
+
+The arm64 installer includes Concord 0.23.0's local message repository, identity and messaging modules. They use better-sqlite3 13.2.0 and Zod 4.6.7 inside the app. SQLite opens the scoped local store. Building and installing the app registers no Concord hooks or agents. The packaged runtime can start and queue messages offline.
+
+The builder verifies the SHA-512 registry digest of each archive before extracting the reviewed payload. It preserves MIT licenses for Concord, better-sqlite3, node-addon-api and Zod under `Contents/Resources/licenses`. For an offline build, set `GRIDLITH_CONCORD_ARCHIVES` to a directory containing `concord-mcp-0.23.0.tgz`, `better-sqlite3-13.2.0.tgz`, `node-addon-api-8.5.0.tgz` and `zod-4.6.7.tgz`, and supply the pinned Node archive through `GRIDLITH_NODE_ARCHIVE`. The app uses its sealed payload at runtime. The package verifier exercises the messaging modules and queues an idempotent synthetic request in memory with the bundled Node and arm64 SQLite addon.

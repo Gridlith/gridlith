@@ -44,7 +44,12 @@ test('only scoped, owner-controlled lifecycle evidence projects activity and vis
     content: [{ type: 'output_text', text: 'hidden' }],
   });
   await persist();
-  assert.deepEqual(await read(), { activity: 'working', text: 'Checking parts' });
+  assert.deepEqual(await read(), {
+    activity: 'working',
+    text: 'Checking parts',
+    textAtMs: now,
+    textTurnId: turn,
+  });
   now += 120001;
   assert.equal((await read()).activity, undefined);
   event('event_msg', { type: 'task_started', turn_id: second });
@@ -54,7 +59,12 @@ test('only scoped, owner-controlled lifecycle evidence projects activity and vis
   event('event_msg', { type: 'task_complete', turn_id: second, last_agent_message: 'Finished' });
   await persist();
   now += 500000;
-  assert.deepEqual(await read(), { activity: 'idle', text: 'Finished' });
+  assert.deepEqual(await read(), {
+    activity: 'idle',
+    text: 'Finished',
+    textAtMs: now - 500000,
+    textTurnId: second,
+  });
   await chmod(path, 0o666);
   assert.equal(await read(), undefined);
   await chmod(path, 0o600);
