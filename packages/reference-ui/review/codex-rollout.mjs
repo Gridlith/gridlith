@@ -46,10 +46,11 @@ export async function readPilotRollout(
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== uid || stat.mode & 0o022 || stat.nlink !== 1) return;
-    const header = await slice(file, 0, Math.min(stat.size, 512 * 1024));
+    const headerSize = Math.min(stat.size, 512 * 1024);
+    const header = await slice(file, 0, headerSize);
     const end = header.indexOf('\n');
-    if (end < 0) return;
-    const meta = JSON.parse(header.slice(0, end));
+    if (end < 0 && stat.size > headerSize) return;
+    const meta = JSON.parse(end < 0 ? header : header.slice(0, end));
     if (
       meta.type !== 'session_meta' ||
       meta.payload?.id !== id ||
@@ -59,16 +60,23 @@ export async function readPilotRollout(
     const start = Math.max(0, stat.size - 4 * 1024 * 1024);
     const rows = (await slice(file, start, stat.size - start)).split('\n');
     if (start) rows.shift();
-    if (rows.pop() !== '') return;
     let activity,
       turnId,
       text,
       textTurnId,
       textAtMs,
       lastObserved = 0;
-    for (const line of rows) {
+    for (const [index, line] of rows.entries()) {
       if (!line) continue;
-      const { type, payload, timestamp } = JSON.parse(line);
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        // The writer may still be appending the final JSONL record.
+        if (index === rows.length - 1) break;
+        return;
+      }
+      const { type, payload, timestamp } = record;
       if (type === 'session_meta' && payload?.id !== id) return;
       const time = Date.parse(timestamp);
       if (!Number.isFinite(time) || time > now() + 60000) return;

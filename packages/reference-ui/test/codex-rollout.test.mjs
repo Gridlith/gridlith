@@ -25,9 +25,11 @@ test('only scoped, owner-controlled lifecycle evidence projects activity and vis
   const rows = [];
   const event = (type, payload) =>
     rows.push(JSON.stringify({ type, payload, timestamp: new Date(now).toISOString() }));
-  const persist = () => writeFile(path, `${rows.join('\n')}\n`, { mode: 0o600 });
+  const persist = (tail = '\n') => writeFile(path, rows.join('\n') + tail, { mode: 0o600 });
   const read = () => readPilotRollout(thread, id, { root, now: () => now });
   event('session_meta', { id });
+  await persist('');
+  assert.deepEqual(await read(), { activity: undefined, text: undefined });
   event('event_msg', { type: 'task_started', turn_id: turn });
   event('response_item', {
     type: 'message',
@@ -57,6 +59,15 @@ test('only scoped, owner-controlled lifecycle evidence projects activity and vis
   await persist();
   assert.equal((await read()).activity, 'working');
   event('event_msg', { type: 'task_complete', turn_id: second, last_agent_message: 'Finished' });
+  // A complete lifecycle event is visible before its trailing newline arrives.
+  await persist('');
+  assert.equal((await read())?.activity, 'idle');
+  // A partial append must leave all earlier evidence available, then fail closed
+  // if a newline establishes that the malformed record was actually complete.
+  await persist('\n{"type":"event');
+  assert.deepEqual(await read(), { activity: 'idle', text: 'Finished', textAtMs: now, textTurnId: second });
+  await persist('\n{"type":"event\n');
+  assert.equal(await read(), undefined);
   await persist();
   now += 500000;
   assert.deepEqual(await read(), {
