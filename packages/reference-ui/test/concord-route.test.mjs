@@ -220,6 +220,7 @@ test('completed Claude runs without text release the pad and never repeat on rec
 
 test('a second receiver can take the session wake lock after process exit', {
   skip: !process.getuid,
+  timeout: 10000,
 }, async (t) => {
   const { home, config } = await fixture(t);
   const options = { ...config, kind: 'codex' };
@@ -228,13 +229,15 @@ test('a second receiver can take the session wake lock after process exit', {
   const child = spawn(
     process.execPath,
     [
+      '--expose-gc',
       '--input-type=module',
       '-e',
       `
       import { createConcordRoute } from ${JSON.stringify(moduleUrl)};
       const route = () => createConcordRoute(${JSON.stringify(options)}, {home: ${JSON.stringify(home)}});
-      const release = route().acquireWakeLock();
-      process.send(typeof release === 'function' && route().acquireWakeLock() === null);
+      const acquired = typeof route().acquireWakeLock() === 'function' && route().acquireWakeLock() === null;
+      for (let i = 0; i < 3; i++) { global.gc(); await new Promise(setImmediate); }
+      process.send(acquired);
       process.on('message', () => process.exit(0));
     `,
     ],

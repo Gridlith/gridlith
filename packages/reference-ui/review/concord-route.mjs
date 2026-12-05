@@ -80,7 +80,7 @@ function verify(repos, row, sessionId, agent) {
   return msg;
 }
 const active = new Set();
-const wakeLocks = new Set();
+const wakeLocks = new Map();
 function state(repos, row, sessionId, agent) {
   const msg = verify(repos, row, sessionId, agent);
   let status = row.status;
@@ -157,7 +157,8 @@ export function createConcordRoute(
       const lock = new DatabaseSync(databasePath(home, scope, filename));
       try {
         lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
-        wakeLocks.add(key);
+        // Retain the SQLite handle itself until explicit release or process exit.
+        wakeLocks.set(key, lock);
         return () => {
           lock.close();
           wakeLocks.delete(key);
