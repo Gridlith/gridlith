@@ -487,6 +487,7 @@ export function createPortfolio(
       if (e.docs) links.set(e.id, e.docs);
       completedIds.push(...(snapshot.completedIds || []));
     }
+    const pinnedActivity = new Map();
     let chatgptActivityUnavailable = true;
     const completeChatSources = {};
     const sourceObservations = {
@@ -509,18 +510,8 @@ export function createPortfolio(
           if (chat.projectId) items.push(chat);
           continue;
         }
-        const original = items[position];
-        if (
-          original.sourceKind === 'codex-thread' &&
-          original.status === 'stale' &&
-          chat.status !== 'stale'
-        ) {
-          items[position] = {
-            ...original,
-            status: chat.status,
-            priority: chat.priority,
-            needsAttention: chat.needsAttention,
-          };
+        if (items[position].sourceKind === 'codex-thread' && chat.status !== 'stale') {
+          pinnedActivity.set(position, chat);
         }
       }
     } catch {
@@ -552,6 +543,19 @@ export function createPortfolio(
         const kind = item.sourceKind === 'codex-thread' ? 'codex' : 'claude';
         item = bindings.get(kind)?.source.latestSnapshot?.items.find((chat) => chat.id === item.id) || item;
         items[i] = { ...item, projectId: shared.id, projectName: shared.name };
+      }
+    }
+    // A pilot notification can refresh a native pad while the catalogs are loading.
+    // Use inventory activity only when that latest native observation is still stale.
+    for (const [position, chat] of pinnedActivity) {
+      const item = items[position];
+      if (item.status === 'stale') {
+        items[position] = {
+          ...item,
+          status: chat.status,
+          priority: chat.priority,
+          needsAttention: chat.needsAttention,
+        };
       }
     }
     routes = next;

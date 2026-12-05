@@ -287,3 +287,76 @@ test('a slower session notification cannot restore text superseded by a refresh'
   await notification;
   assert.deepEqual(updates, ['newest']);
 });
+
+test('shared Codex pad uses catalog activity only when the latest native status is stale', async () => {
+  const id = `codex:${codex}`,
+    projectId = `codex-project:${codex}`;
+  const timestamp = new Date().toISOString();
+  let status = 'stale',
+    text = 'Initial native turn',
+    notify,
+    duringRead;
+  const empty = { projects: [], items: [] };
+  const portfolio = createPortfolio(scope, {
+    store: {
+      load: async () => ({ projects: [], threads: [{ threadId: codex, title: 'Pilot' }] }),
+      loadPilot: async () => pilot,
+      loadInventory: async () => ({
+        observedAt: timestamp,
+        bindings: [],
+        chats: [
+          {
+            source: 'codex',
+            id: codex,
+            title: 'Pilot',
+            state: 'attention',
+            priority: 'high',
+            updatedAt: timestamp,
+          },
+        ],
+      }),
+      loadExternalInventory: async () => {
+        await duringRead?.();
+      },
+    },
+    createProject: () => ({ listSnapshot: async () => empty }),
+    createClaudeSession: () => ({ listSnapshot: async () => empty }),
+    createThread: (_, options) => {
+      notify = options.onStatusChange;
+      return {
+        listSnapshot: async () => ({
+          projects: [{ id: projectId, name: 'Codex' }],
+          items: [
+            {
+              id,
+              projectId,
+              threadId: codex,
+              sourceKind: 'codex-thread',
+              text,
+              status,
+              priority: 'regular',
+              needsAttention: false,
+            },
+          ],
+        }),
+      };
+    },
+  });
+  async function selected() {
+    return (await portfolio.listSnapshot()).items.find((item) => item.id === id);
+  }
+  const fallback = await selected();
+  assert.equal(fallback.projectId, 'shared-project:shared');
+  assert.equal(fallback.status, 'blocked');
+  assert.equal(fallback.priority, 'high');
+  assert.equal(fallback.needsAttention, true);
+  duringRead = async () => {
+    text = 'Updated native turn';
+    status = 'running';
+    await notify();
+  };
+  const current = await selected();
+  assert.equal(current.text, 'Updated native turn');
+  assert.equal(current.status, 'running');
+  assert.equal(current.needsAttention, false);
+});
